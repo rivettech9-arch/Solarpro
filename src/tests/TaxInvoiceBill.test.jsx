@@ -83,6 +83,15 @@ describe('Tax Invoice & Sample Bill Format', () => {
       accountHolderName: 'SHIVAM ENTERPRISE'
     };
 
+    localStorage.setItem('organization', JSON.stringify({
+      name: 'SHIVAM ENTERPRISE',
+      billingAddress: 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.',
+      phone: '8200387424',
+      email: 'shivamenterprise.solar@gmail.com',
+      gstNumber: '24AFIPJ1607A1Z6',
+      state: '24-Gujarat'
+    }));
+
     render(
       <InvoicePrintModal
         inv={sampleInvoice}
@@ -92,7 +101,7 @@ describe('Tax Invoice & Sample Bill Format', () => {
     );
 
     // Header company name
-    expect(screen.getAllByText(DEFAULT_ORG.name).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('SHIVAM ENTERPRISE').length).toBeGreaterThan(0);
     expect(screen.getByText('Tax Invoice')).toBeInTheDocument();
 
     // Bill To Customer details
@@ -285,5 +294,29 @@ describe('Tax Invoice & Sample Bill Format', () => {
     expect(screen.getByText('Balance Due')).toBeInTheDocument();
     expect(screen.getByText('₹ 5,000.000')).toBeInTheDocument();
     expect(screen.getByText('₹ 15,000.000')).toBeInTheDocument();
+  });
+
+  it('does not prefill default company data or dummy signature when organization is unconfigured', () => {
+    localStorage.clear();
+    const blankInvoice = {
+      id: 'inv_blank',
+      invoiceNo: '99',
+      items: [{ desc: 'Solar Panel', qty: 1, price: 1000 }],
+      total: 1000
+    };
+
+    render(
+      <InvoicePrintModal
+        inv={blankInvoice}
+        customers={[]}
+        onClose={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByText('SHIVAM ENTERPRISE')).toBeNull();
+    expect(screen.queryByText('shivamenterprise.solar@gmail.com')).toBeNull();
+    expect(screen.queryByText('24AFIPJ1607A1Z6')).toBeNull();
+    expect(screen.queryByText('Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.')).toBeNull();
+    expect(screen.queryByText('Pay To:')).toBeNull();
   });
 });

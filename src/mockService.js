@@ -3,15 +3,15 @@ const STORAGE_PREFIX = 'solarpro_mock_';
 
 const initialData = {
   organization: {
-    id: 'org_shivam',
-    name: 'SHIVAM ENTERPRISE',
+    id: 'org_default',
+    name: '',
     status: 'active',
     trialEndsAt: null,
-    phone: '8200387424',
-    email: 'shivamenterprise.solar@gmail.com',
-    gstNumber: '24AFIPJ1607A1Z6',
-    billingAddress: 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.',
-    state: '24-Gujarat',
+    phone: '',
+    email: '',
+    gstNumber: '',
+    billingAddress: '',
+    state: '',
     bankName: '',
     bankAccountNo: '',
     bankIfsc: '',
@@ -72,8 +72,18 @@ export function initBypassSession() {
     
     // Purge fake demo credentials from user session
     const currentOrg = JSON.parse(localStorage.getItem('organization') || '{}');
-    if (!currentOrg.name || currentOrg.name === 'Apex Solar Solutions') {
-      localStorage.setItem('organization', JSON.stringify(initialData.organization));
+    if (!currentOrg.name || currentOrg.name === 'Apex Solar Solutions' || currentOrg.name === 'SHIVAM ENTERPRISE' || currentOrg.email === 'shivamenterprise.solar@gmail.com') {
+      currentOrg.name = '';
+      currentOrg.billingAddress = '';
+      currentOrg.phone = '';
+      currentOrg.email = '';
+      currentOrg.gstNumber = '';
+      currentOrg.state = '';
+      currentOrg.bankName = '';
+      currentOrg.bankAccountNo = '';
+      currentOrg.bankIfsc = '';
+      currentOrg.accountHolderName = '';
+      localStorage.setItem('organization', JSON.stringify(currentOrg));
     } else if (currentOrg.bankName === 'BANK OF BARODA, ADIPUR' || currentOrg.bankAccountNo === '71590200001409') {
       currentOrg.bankName = '';
       currentOrg.bankAccountNo = '';
@@ -699,6 +709,15 @@ export function handleMockRequest(method, url, data) {
       org.bankAccountNo = '';
       org.bankIfsc = '';
       org.accountHolderName = '';
+      localStorage.setItem('organization', JSON.stringify(org));
+    }
+    if (org && (org.billingAddress === 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.' || org.gstNumber === '24AFIPJ1607A1Z6' || org.email === 'shivamenterprise.solar@gmail.com')) {
+      if (org.name === 'SHIVAM ENTERPRISE') org.name = '';
+      org.billingAddress = '';
+      if (org.phone === '8200387424') org.phone = '';
+      if (org.email === 'shivamenterprise.solar@gmail.com') org.email = '';
+      org.gstNumber = '';
+      if (org.state === '24-Gujarat') org.state = '';
       localStorage.setItem('organization', JSON.stringify(org));
     }
     if (normUrl.includes('settings/logo')) {

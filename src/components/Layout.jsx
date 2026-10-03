@@ -186,7 +186,7 @@ export default function Layout() {
             </span>
           </div>
           <div style={{ color: '#64748b', fontSize: 12, padding: '0 8px 12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {org.name || 'SHIVAM ENTERPRISE'}
+            {org.name || 'SolarPro'}
           </div>
           <button
             onClick={handleSignOut}

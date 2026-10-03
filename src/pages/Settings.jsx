@@ -9,12 +9,12 @@ export default function Settings() {
   const canEdit = ['owner', 'admin'].includes(currentUser.role);
 
   const DEFAULT_SETTINGS = {
-    name: 'SHIVAM ENTERPRISE',
-    gstNumber: '24AFIPJ1607A1Z6',
-    billingAddress: 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.',
-    state: '24-Gujarat',
-    phone: '8200387424',
-    email: 'shivamenterprise.solar@gmail.com',
+    name: '',
+    gstNumber: '',
+    billingAddress: '',
+    state: '',
+    phone: '',
+    email: '',
     bankName: '',
     bankAccountNo: '',
     bankIfsc: '',
@@ -87,11 +87,19 @@ export default function Settings() {
     api.get('/settings').then(r => {
       if (r?.data) {
         const isSampleBank = (r.data.bankName === 'BANK OF BARODA, ADIPUR' || r.data.bankAccountNo === '71590200001409');
+        const isSampleAddress = (r.data.billingAddress === 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.');
+        const isSampleGst = (r.data.gstNumber === '24AFIPJ1607A1Z6');
+        const isSamplePhone = (r.data.phone === '8200387424');
+        const isSampleEmail = (r.data.email === 'shivamenterprise.solar@gmail.com');
         setForm(prev => ({
           ...prev,
           ...r.data,
-          name: r.data.name || prev.name,
-          state: r.data.state || prev.state,
+          name: r.data.name || '',
+          state: r.data.state || '',
+          gstNumber: isSampleGst ? '' : (r.data.gstNumber || ''),
+          billingAddress: isSampleAddress ? '' : (r.data.billingAddress || ''),
+          phone: isSamplePhone ? '' : (r.data.phone || ''),
+          email: isSampleEmail ? '' : (r.data.email || ''),
           bankName: isSampleBank ? '' : (r.data.bankName || ''),
           bankAccountNo: isSampleBank ? '' : (r.data.bankAccountNo || ''),
           bankIfsc: isSampleBank ? '' : (r.data.bankIfsc || ''),

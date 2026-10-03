@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import api from '../api';
 
 const STAGES = ['Lead', 'Quotation sent', 'In progress', 'Installed'];
-const EMPTY  = { name: '', phone: '', address: '', state: '24-Gujarat', stage: 'Lead', systemKw: '', notes: '' };
+const EMPTY  = { name: '', phone: '', address: '', state: '', stage: 'Lead', systemKw: '', notes: '' };
 const inp    = { width: '100%', padding: '10px 12px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 14, outline: 'none', fontFamily: 'inherit' };
 
 const stageBadge = s => {
@@ -73,7 +73,7 @@ export default function Customers() {
   }
 
   function openEdit(c) {
-    setForm({ name: c.name, phone: c.phone, address: c.address, state: c.state || '24-Gujarat', stage: c.stage, systemKw: c.systemKw, notes: c.notes || '' });
+    setForm({ name: c.name, phone: c.phone, address: c.address, state: c.state || '', stage: c.stage, systemKw: c.systemKw, notes: c.notes || '' });
     setEditing(c.id);
     setShowForm(true);
   }

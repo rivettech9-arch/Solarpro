@@ -17,12 +17,12 @@ function openDatePicker(e) {
   try { e.target.showPicker?.(); } catch { e.target.focus(); }
 }
 
-export function CompanyLogo({ logoUrl, companyName = 'Solar Solutions', size = 88 }) {
+export function CompanyLogo({ logoUrl, companyName = '', size = 88 }) {
   if (logoUrl) {
     return (
       <img
         src={logoUrl}
-        alt={companyName}
+        alt={companyName || 'Company Logo'}
         style={{
           maxHeight: size,
           maxWidth: 240,
@@ -34,6 +34,8 @@ export function CompanyLogo({ logoUrl, companyName = 'Solar Solutions', size = 8
       />
     );
   }
+
+  if (!companyName) return null;
 
   return (
     <div style={{
@@ -69,26 +71,6 @@ export function CompanyLogo({ logoUrl, companyName = 'Solar Solutions', size = 8
   );
 }
 
-function SignatureGraphic() {
-  return (
-    <div style={{
-      width: 140,
-      height: 48,
-      background: '#f8fafc',
-      border: '1px solid #e2e8f0',
-      borderRadius: 4,
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      margin: '0 auto'
-    }}>
-      <svg width="120" height="38" viewBox="0 0 160 50" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M12 34C28 18 42 12 54 16C66 21 60 38 48 38C38 38 42 22 58 20C75 18 95 28 110 24C122 21 135 15 145 22C148 24 150 28 148 30C142 35 125 32 105 34C85 36 60 38 40 40" stroke="#1d4ed8" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"/>
-      </svg>
-    </div>
-  );
-}
-
 export function InvoicePrintModal({ inv, customers = [], onClose }) {
   const storedOrg = JSON.parse(localStorage.getItem('organization') || '{}');
   const [logoUrl, setLogoUrl] = useState(() => storedOrg.logoUrl || inv.logoUrl || '');
@@ -118,12 +100,12 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
   }
 
   const org = {
-    name: storedOrg.name || DEFAULT_ORG.name,
-    billingAddress: storedOrg.billingAddress || DEFAULT_ORG.billingAddress,
-    phone: storedOrg.phone || DEFAULT_ORG.phone,
-    email: storedOrg.email || DEFAULT_ORG.email,
-    gstNumber: storedOrg.gstNumber || DEFAULT_ORG.gstNumber,
-    state: storedOrg.state || DEFAULT_ORG.state,
+    name: storedOrg.name || DEFAULT_ORG.name || '',
+    billingAddress: storedOrg.billingAddress || DEFAULT_ORG.billingAddress || '',
+    phone: storedOrg.phone || DEFAULT_ORG.phone || '',
+    email: storedOrg.email || DEFAULT_ORG.email || '',
+    gstNumber: storedOrg.gstNumber || DEFAULT_ORG.gstNumber || '',
+    state: storedOrg.state || DEFAULT_ORG.state || '',
     bankName: inv.bankName || storedOrg.bankName || '',
     bankAccountNo: inv.bankAccountNo || storedOrg.bankAccountNo || '',
     bankIfsc: inv.bankIfsc || storedOrg.bankIfsc || '',
@@ -137,12 +119,12 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
     name: rawCust.name || '',
     address: rawCust.address || '',
     phone: rawCust.phone || '',
-    state: rawCust.state || inv.placeOfSupply || org.state || ''
+    state: rawCust.state || inv.placeOfSupply || ''
   };
 
   const invoiceNo = inv.invoiceNo || '—';
   const invoiceDate = inv.date || '';
-  const placeOfSupply = inv.placeOfSupply || cust.state || org.state || '';
+  const placeOfSupply = inv.placeOfSupply || cust.state || '';
 
   const items = Array.isArray(inv.items) && inv.items.length > 0 ? inv.items : [];
 
@@ -153,9 +135,13 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
   const discAmt = discRate > 0 ? (subtotal * discRate / 100) : (parseFloat(inv.discount) || 0);
   const taxable = Math.max(0, subtotal - discAmt);
 
+  const defaultRate = items.length > 0 && items[0].gstRate !== undefined && items[0].gstRate !== null && items[0].gstRate !== ''
+    ? parseFloat(items[0].gstRate)
+    : ((inv.gstRate !== undefined && inv.gstRate !== null && inv.gstRate !== '') ? parseFloat(inv.gstRate) : 0);
+
   const totalGst = items.reduce((s, it) => {
     const itemTax = (parseFloat(it.qty) || 0) * (parseFloat(it.price) || 0);
-    const r = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : (parseFloat(inv.gstRate) || 5);
+    const r = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultRate;
     return s + (itemTax * (r / 100));
   }, 0);
 
@@ -163,12 +149,11 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
   const grandTotal = inv.total !== undefined ? Number(inv.total) : Math.round((taxable + effectiveGst) * 100) / 100;
 
   // Inter-state check (SGST + CGST vs IGST)
-  const orgStatePrefix = (org.state || '24-Gujarat').split('-')[0].trim().toLowerCase();
-  const supplyStatePrefix = (placeOfSupply || '24-Gujarat').split('-')[0].trim().toLowerCase();
-  const isInterState = orgStatePrefix !== supplyStatePrefix;
+  const orgStatePrefix = org.state ? org.state.split('-')[0].trim().toLowerCase() : '';
+  const supplyStatePrefix = placeOfSupply ? placeOfSupply.split('-')[0].trim().toLowerCase() : '';
+  const isInterState = Boolean(orgStatePrefix && supplyStatePrefix && orgStatePrefix !== supplyStatePrefix);
   
   // Rate for display (e.g. 5% -> 2.5% SGST + 2.5% CGST)
-  const defaultRate = items.length > 0 && items[0].gstRate !== undefined ? parseFloat(items[0].gstRate) : (parseFloat(inv.gstRate) || 5);
   const halfRate = defaultRate / 2;
   const halfGstAmt = effectiveGst / 2;
 
@@ -287,14 +272,18 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 6 }}>
               <div style={{ maxWidth: '65%' }}>
                 {/* 1. Company Name */}
-                <div style={{ fontSize: 19, fontWeight: 800, color: '#0f172a', letterSpacing: '0.02em', textTransform: 'uppercase', marginBottom: 4 }}>
-                  {org.name}
-                </div>
+                {org.name && (
+                  <div style={{ fontSize: 19, fontWeight: 800, color: '#0f172a', letterSpacing: '0.02em', textTransform: 'uppercase', marginBottom: 4 }}>
+                    {org.name}
+                  </div>
+                )}
 
                 {/* 2. Company Address */}
-                <div style={{ fontSize: 11.5, color: '#334155', lineHeight: 1.45, marginBottom: 2 }}>
-                  {org.billingAddress}
-                </div>
+                {org.billingAddress && (
+                  <div style={{ fontSize: 11.5, color: '#334155', lineHeight: 1.45, marginBottom: 2 }}>
+                    {org.billingAddress}
+                  </div>
+                )}
 
                 {/* 3. Phone Number */}
                 {org.phone && (
@@ -311,9 +300,11 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
                 )}
 
                 {/* 5. GSTIN */}
-                <div style={{ fontSize: 11.5, color: '#334155', lineHeight: 1.45, marginBottom: 1 }}>
-                  GSTIN : {org.gstNumber}
-                </div>
+                {org.gstNumber && (
+                  <div style={{ fontSize: 11.5, color: '#334155', lineHeight: 1.45, marginBottom: 1 }}>
+                    GSTIN : {org.gstNumber}
+                  </div>
+                )}
 
                 {/* 6. State */}
                 {org.state && (
@@ -526,26 +517,30 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginTop: 36, paddingTop: 6 }}>
               {/* Pay To */}
               <div style={{ maxWidth: '55%', fontSize: 11.5, color: '#1e293b', lineHeight: 1.55 }}>
-                <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>
-                  Pay To:
-                </div>
-                <div>Bank Name : {org.bankName}</div>
-                <div>Bank Account No. : {org.bankAccountNo}</div>
-                <div>Bank IFSC code : {org.bankIfsc}</div>
-                <div>Account holder's name : {org.accountHolderName}</div>
+                {(org.bankName || org.bankAccountNo || org.bankIfsc || org.accountHolderName) ? (
+                  <>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>
+                      Pay To:
+                    </div>
+                    {org.bankName && <div>Bank Name : {org.bankName}</div>}
+                    {org.bankAccountNo && <div>Bank Account No. : {org.bankAccountNo}</div>}
+                    {org.bankIfsc && <div>Bank IFSC code : {org.bankIfsc}</div>}
+                    {org.accountHolderName && <div>Account holder's name : {org.accountHolderName}</div>}
+                  </>
+                ) : null}
               </div>
 
               {/* Signatory */}
               <div style={{ textAlign: 'center', minWidth: 160 }}>
-                <div style={{ fontSize: 11.5, color: '#0f172a', marginBottom: 6 }}>
-                  For :{org.name}
-                </div>
-                <div style={{ margin: '4px 0' }}>
+                {org.name && (
+                  <div style={{ fontSize: 11.5, color: '#0f172a', marginBottom: 6 }}>
+                    For :{org.name}
+                  </div>
+                )}
+                <div style={{ margin: '4px 0', minHeight: 46, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                   {org.signatureUrl ? (
                     <img src={org.signatureUrl} alt="Signature" style={{ maxHeight: 46, maxWidth: 140, objectFit: 'contain' }} />
-                  ) : (
-                    <SignatureGraphic />
-                  )}
+                  ) : null}
                 </div>
                 <div style={{ fontSize: 11.5, fontWeight: 800, color: '#0f172a', marginTop: 6 }}>
                   Authorized Signatory
@@ -566,7 +561,7 @@ export function RecordPaymentModal({ inv, customers = [], onClose, onSaved }) {
   const custName = inv.customer?.name || customers.find(c => String(c.id) === String(inv.customerId))?.name || 'Customer';
 
   const [paymentAmount, setPaymentAmount] = useState(currentPending > 0 ? String(currentPending) : '');
-  const [paymentMode, setPaymentMode] = useState(inv.paymentMode || 'Bank Transfer');
+  const [paymentMode, setPaymentMode] = useState(inv.paymentMode || '');
   const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [reference, setReference] = useState('');
   const [statusMode, setStatusMode] = useState('auto');
@@ -587,14 +582,15 @@ export function RecordPaymentModal({ inv, customers = [], onClose, onSaved }) {
     try {
       let updatedNotes = inv.notes || '';
       if (reference.trim() || parsedAmount > 0) {
-        const paymentRecord = `[Payment: ₹${parsedAmount.toLocaleString('en-IN')} on ${paymentDate} via ${paymentMode}${reference.trim() ? ` (Ref: ${reference.trim()})` : ''}]`;
+        const modeLabel = paymentMode ? ` via ${paymentMode}` : '';
+        const paymentRecord = `[Payment: ₹${parsedAmount.toLocaleString('en-IN')} on ${paymentDate}${modeLabel}${reference.trim() ? ` (Ref: ${reference.trim()})` : ''}]`;
         updatedNotes = updatedNotes ? `${updatedNotes}\n${paymentRecord}` : paymentRecord;
       }
 
       await api.put(`/invoices/${inv.id}`, {
         paidAmount: newTotalPaid,
         status: finalStatus,
-        paymentMode: paymentMode || inv.paymentMode || 'Bank Transfer',
+        paymentMode: paymentMode || inv.paymentMode || '',
         notes: updatedNotes
       });
 
@@ -716,6 +712,7 @@ export function RecordPaymentModal({ inv, customers = [], onClose, onSaved }) {
             <div>
               <label style={{ fontSize: 13, fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>Payment Mode</label>
               <select value={paymentMode} onChange={e => setPaymentMode(e.target.value)} style={inp}>
+                <option value="">Select payment mode</option>
                 {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}
               </select>
             </div>
@@ -836,7 +833,7 @@ export default function Accounts() {
     setForm(f => ({
       ...f,
       customerId: cId,
-      placeOfSupply: found?.state || f.placeOfSupply || org.state || ''
+      placeOfSupply: found?.state || f.placeOfSupply || ''
     }));
   }
 
@@ -872,7 +869,7 @@ export default function Accounts() {
         desc: it.desc || '',
         hsn: it.hsn || '',
         qty: it.qty === '' || it.qty === undefined ? 1 : (parseFloat(it.qty) || 1),
-        unit: it.unit || 'Nos',
+        unit: it.unit || '',
         price: parseFloat(it.price) || 0,
         gstRate: (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultGstRate
       }));
@@ -914,8 +911,8 @@ export default function Accounts() {
         status: finalStatus,
         date: form.date || new Date().toISOString().slice(0, 10),
         dueDate: form.dueDate || null,
-        placeOfSupply: form.placeOfSupply || selectedCust?.state || org.state || '24-Gujarat',
-        paymentMode: form.paymentMode || 'Bank Transfer',
+        placeOfSupply: form.placeOfSupply || selectedCust?.state || '',
+        paymentMode: form.paymentMode || '',
         notes: form.notes || '',
         bankName: org.bankName || '',
         bankAccountNo: org.bankAccountNo || '',
@@ -961,7 +958,7 @@ export default function Accounts() {
           desc: it.desc || it.name || '',
           hsn: it.hsn || '',
           qty: it.qty !== undefined ? it.qty : '',
-          unit: it.unit || 'Nos',
+          unit: it.unit || '',
           price: it.price !== undefined ? it.price : '',
           gstRate: it.gstRate !== undefined && it.gstRate !== null ? it.gstRate : (inv.gstRate || '')
         }))
