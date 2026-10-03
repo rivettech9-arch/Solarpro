@@ -1,0 +1,890 @@
+// Mock Service providing offline data persistence and automatic signin bypass
+const STORAGE_PREFIX = 'solarpro_mock_';
+
+const initialData = {
+  organization: {
+    id: 'org_shivam',
+    name: 'SHIVAM ENTERPRISE',
+    status: 'active',
+    trialEndsAt: null,
+    phone: '8200387424',
+    email: 'shivamenterprise.solar@gmail.com',
+    gstNumber: '24AFIPJ1607A1Z6',
+    billingAddress: 'Office No.4, TRX - 70, Nr Bank Of Baroda, Post Office Road Adipur-Kutch.',
+    state: '24-Gujarat',
+    bankName: '',
+    bankAccountNo: '',
+    bankIfsc: '',
+    accountHolderName: '',
+    notes: '',
+    logoUrl: '',
+    signatureUrl: ''
+  },
+  user: {
+    id: '',
+    name: '',
+    email: '',
+    role: ''
+  },
+  users: [],
+  customers: [],
+  jobs: [],
+  stock: [],
+  invoices: [],
+  team: [],
+  organizations: [],
+  admins: [
+    {
+      id: 'admin_solarpro',
+      name: 'Platform Admin',
+      email: 'admin@solarpro',
+      password: '152634485967',
+      role: 'platform_admin',
+      createdAt: '2026-01-01T00:00:00.000Z'
+    }
+  ]
+};
+
+export function initBypassSession() {
+  // Ensure admins store exists in localStorage
+  const existingAdmins = localStorage.getItem(STORAGE_PREFIX + 'admins');
+  if (!existingAdmins) {
+    localStorage.setItem(STORAGE_PREFIX + 'admins', JSON.stringify(initialData.admins));
+  } else {
+    try {
+      const parsed = JSON.parse(existingAdmins);
+      if (!Array.isArray(parsed) || !parsed.some(a => a.email === 'admin@solarpro')) {
+        const merged = Array.isArray(parsed) ? parsed : [];
+        merged.push(initialData.admins[0]);
+        localStorage.setItem(STORAGE_PREFIX + 'admins', JSON.stringify(merged));
+      }
+    } catch {
+      localStorage.setItem(STORAGE_PREFIX + 'admins', JSON.stringify(initialData.admins));
+    }
+  }
+
+  // Purge any old seeded sample records and fake demo sessions from browser localStorage
+  if (!localStorage.getItem('solarpro_db_deployed_clean_v1')) {
+    const collections = ['customers', 'jobs', 'stock', 'invoices', 'team', 'organizations', 'users'];
+    collections.forEach(col => {
+      localStorage.setItem(STORAGE_PREFIX + col, JSON.stringify([]));
+    });
+    
+    // Purge fake demo credentials from user session
+    const currentOrg = JSON.parse(localStorage.getItem('organization') || '{}');
+    if (!currentOrg.name || currentOrg.name === 'Apex Solar Solutions') {
+      localStorage.setItem('organization', JSON.stringify(initialData.organization));
+    } else if (currentOrg.bankName === 'BANK OF BARODA, ADIPUR' || currentOrg.bankAccountNo === '71590200001409') {
+      currentOrg.bankName = '';
+      currentOrg.bankAccountNo = '';
+      currentOrg.bankIfsc = '';
+      currentOrg.accountHolderName = '';
+      localStorage.setItem('organization', JSON.stringify(currentOrg));
+    }
+    const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
+    if (currentUser.email === 'admin@solarpro' || currentUser.email === 'admin@solarpro.com') {
+      localStorage.removeItem('user');
+      localStorage.removeItem('hasSession');
+    }
+    localStorage.setItem('solarpro_db_deployed_clean_v1', 'true');
+  }
+}
+
+function getStore(key) {
+  const raw = localStorage.getItem(STORAGE_PREFIX + key);
+  let list = [];
+  if (!raw) {
+    list = initialData[key] || [];
+    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(list));
+  } else {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      list = initialData[key] || [];
+    }
+  }
+
+  // Safety patch: ensure all organization records always have required fields & count object
+  if (key === 'organizations' && Array.isArray(list)) {
+    return list.map(o => ({
+      ...o,
+      slug: o.slug || o.name?.toLowerCase().replace(/[^a-z0-9]/g, '-') || 'tenant',
+      licenseKey: o.licenseKey || 'SP-LIC-' + (o.id || 'DEMO'),
+      createdAt: o.createdAt || new Date().toISOString(),
+      _count: o._count || {
+        users: o.users?.length || 1,
+        customers: 0,
+        jobs: 0,
+        invoices: 0
+      }
+    }));
+  }
+
+  return list;
+}
+
+function setStore(key, data) {
+  localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(data));
+}
+
+let mockIdSeq = 1;
+function generateId(prefix = '') {
+  return `${prefix}${Date.now()}_${mockIdSeq++}_${Math.random().toString(36).substring(2, 6)}`;
+}
+
+function deductStockForJob(job, stockList) {
+  let updatedStock = stockList.map(item => ({ ...item, qty: parseInt(item.qty, 10) || 0 }));
+  const systemSize = parseFloat(job.systemSize) || 0;
+  const panelsNeeded = systemSize > 0 ? Math.max(1, Math.round(systemSize * 1.85)) : 0;
+  let remainingPanels = panelsNeeded;
+  let remainingInverters = systemSize > 0 ? 1 : 0;
+  const deductedRecords = [];
+
+  // 1. Deduct Panels
+  if (remainingPanels > 0) {
+    for (let item of updatedStock) {
+      const isPanel = (item.category && item.category.toLowerCase().includes('panel')) ||
+                      (item.name && item.name.toLowerCase().includes('panel'));
+      if (isPanel && item.qty > 0) {
+        const take = Math.min(item.qty, remainingPanels);
+        item.qty -= take;
+        remainingPanels -= take;
+        deductedRecords.push({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          qty: take
+        });
+        if (remainingPanels <= 0) break;
+      }
+    }
+  }
+
+  // 2. Deduct 1 Inverter
+  if (remainingInverters > 0) {
+    for (let item of updatedStock) {
+      const isInverter = (item.category && item.category.toLowerCase().includes('inverter')) ||
+                         (item.name && item.name.toLowerCase().includes('inverter'));
+      if (isInverter && item.qty > 0) {
+        item.qty -= 1;
+        remainingInverters -= 1;
+        deductedRecords.push({
+          id: item.id,
+          name: item.name,
+          category: item.category,
+          qty: 1
+        });
+        break;
+      }
+    }
+  }
+
+  return { updatedStock, deductedRecords };
+}
+
+function restoreStockForJob(deductedRecords, stockList) {
+  if (!Array.isArray(deductedRecords) || deductedRecords.length === 0) return stockList;
+  let updatedStock = stockList.map(item => ({ ...item, qty: parseInt(item.qty, 10) || 0 }));
+  for (const record of deductedRecords) {
+    const item = updatedStock.find(s => s.id === record.id);
+    if (item) {
+      item.qty += (parseInt(record.qty, 10) || 0);
+    }
+  }
+  return updatedStock;
+}
+
+/**
+ * Synchronize customer stage when a job status changes
+ */
+function syncCustomerStageFromJob(customerId, jobStatus) {
+  if (!customerId) return;
+  let customers = getStore('customers');
+  let targetCustomer = customers.find(c => String(c.id) === String(customerId));
+  if (!targetCustomer) return;
+
+  let newStage = targetCustomer.stage;
+  if (jobStatus === 'Done') {
+    newStage = 'Installed';
+  } else if (jobStatus === 'In progress') {
+    newStage = 'In progress';
+  } else if (jobStatus === 'Scheduled' || jobStatus === 'Pending') {
+    if (targetCustomer.stage === 'Installed' || targetCustomer.stage === 'Lead' || targetCustomer.stage === 'Quotation sent') {
+      newStage = 'In progress';
+    }
+  }
+
+  if (newStage !== targetCustomer.stage) {
+    customers = customers.map(c => String(c.id) === String(customerId) ? { ...c, stage: newStage } : c);
+    setStore('customers', customers);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId, stage: newStage } }));
+    }
+  }
+}
+
+/**
+ * Reconcile customer stage when an installation job is deleted
+ */
+function syncCustomerStageOnJobDelete(customerId, deletedJobId) {
+  if (!customerId) return;
+  let jobs = getStore('jobs');
+  const remainingJobs = jobs.filter(j => j.id !== deletedJobId && String(j.customerId) === String(customerId));
+  let customers = getStore('customers');
+  let targetCustomer = customers.find(c => String(c.id) === String(customerId));
+  if (!targetCustomer) return;
+
+  let newStage = targetCustomer.stage;
+  if (remainingJobs.some(j => j.status === 'Done')) {
+    newStage = 'Installed';
+  } else if (remainingJobs.some(j => j.status === 'In progress' || j.status === 'Scheduled' || j.status === 'Pending')) {
+    newStage = 'In progress';
+  } else {
+    if (targetCustomer.stage === 'Installed') {
+      newStage = 'Quotation sent';
+    }
+  }
+
+  if (newStage !== targetCustomer.stage) {
+    customers = customers.map(c => String(c.id) === String(customerId) ? { ...c, stage: newStage } : c);
+    setStore('customers', customers);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId, stage: newStage } }));
+    }
+  }
+}
+
+/**
+ * Synchronize jobs and warehouse inventory when a customer stage changes
+ */
+function syncJobsFromCustomerStage(customerId, newStage) {
+  if (!customerId || !newStage) return;
+  let jobs = getStore('jobs');
+  let custJobs = jobs.filter(j => String(j.customerId) === String(customerId));
+  let stockList = getStore('stock');
+  let stockChanged = false;
+  let jobsChanged = false;
+
+  if (custJobs.length === 0) {
+    if (newStage === 'In progress' || newStage === 'Installed') {
+      const customers = getStore('customers');
+      const cust = customers.find(c => String(c.id) === String(customerId));
+      const newJob = {
+        id: generateId('job_'),
+        customerId: customerId,
+        customer: cust ? { name: cust.name } : { name: 'Customer' },
+        techName: 'Lead Tech',
+        systemSize: parseFloat(cust?.systemKw) || 5,
+        startDate: new Date().toISOString(),
+        status: newStage === 'Installed' ? 'Done' : 'In progress',
+        stockDeducted: false,
+        deductedStock: [],
+        notes: `Installation job synced for ${cust?.name || 'customer'}`
+      };
+      if (newJob.status === 'Done') {
+        const { updatedStock, deductedRecords } = deductStockForJob(newJob, stockList);
+        stockList = updatedStock;
+        stockChanged = true;
+        newJob.stockDeducted = true;
+        newJob.deductedStock = deductedRecords;
+      }
+      jobs.unshift(newJob);
+      setStore('jobs', jobs);
+      jobsChanged = true;
+    }
+  } else {
+    if (newStage === 'Installed') {
+      let updatedJobs = jobs.map(j => {
+        if (String(j.customerId) === String(customerId) && j.status !== 'Done') {
+          const { updatedStock, deductedRecords } = deductStockForJob(j, stockList);
+          stockList = updatedStock;
+          stockChanged = true;
+          jobsChanged = true;
+          return {
+            ...j,
+            status: 'Done',
+            stockDeducted: true,
+            deductedStock: deductedRecords
+          };
+        }
+        return j;
+      });
+      if (jobsChanged) {
+        setStore('jobs', updatedJobs);
+      }
+    } else if (newStage === 'In progress') {
+      let updatedJobs = jobs.map(j => {
+        if (String(j.customerId) === String(customerId)) {
+          if (j.status === 'Done') {
+            if (j.stockDeducted && Array.isArray(j.deductedStock) && j.deductedStock.length > 0) {
+              stockList = restoreStockForJob(j.deductedStock, stockList);
+              stockChanged = true;
+            }
+            jobsChanged = true;
+            return {
+              ...j,
+              status: 'In progress',
+              stockDeducted: false,
+              deductedStock: []
+            };
+          } else if (j.status !== 'In progress') {
+            jobsChanged = true;
+            return { ...j, status: 'In progress' };
+          }
+        }
+        return j;
+      });
+      if (jobsChanged) {
+        setStore('jobs', updatedJobs);
+      }
+    } else if (newStage === 'Lead' || newStage === 'Quotation sent') {
+      let updatedJobs = jobs.map(j => {
+        if (String(j.customerId) === String(customerId) && j.status === 'Done') {
+          if (j.stockDeducted && Array.isArray(j.deductedStock) && j.deductedStock.length > 0) {
+            stockList = restoreStockForJob(j.deductedStock, stockList);
+            stockChanged = true;
+          }
+          jobsChanged = true;
+          return {
+            ...j,
+            status: 'Pending',
+            stockDeducted: false,
+            deductedStock: []
+          };
+        }
+        return j;
+      });
+      if (jobsChanged) {
+        setStore('jobs', updatedJobs);
+      }
+    }
+  }
+
+  if (stockChanged) {
+    setStore('stock', stockList);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { customerId } }));
+    }
+  }
+
+  if (jobsChanged && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId } }));
+  }
+}
+
+export function handleMockRequest(method, url, data) {
+  const normUrl = url.replace(/^\/api/, '').replace(/^\//, '');
+  const [baseRoute, id] = normUrl.split('/');
+
+  if (baseRoute === 'customers') {
+    let list = getStore('customers');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const newItem = { ...data, id: generateId('cust_') };
+      list.unshift(newItem);
+      setStore('customers', list);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId: newItem.id } }));
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId: newItem.id } }));
+      }
+      return { data: newItem };
+    }
+    if (method === 'put' && id) {
+      const existing = list.find(c => String(c.id) === String(id));
+      const oldStage = existing?.stage;
+      const newStage = data?.stage !== undefined ? data.stage : oldStage;
+      list = list.map(c => (String(c.id) === String(id) ? { ...c, ...data } : c));
+      setStore('customers', list);
+      const updated = list.find(c => String(c.id) === String(id));
+
+      // Synchronize customer name & systemKw into existing jobs
+      let jobs = getStore('jobs');
+      let jobsChanged = false;
+      let stockList = getStore('stock');
+      let stockChanged = false;
+
+      jobs = jobs.map(j => {
+        if (String(j.customerId) === String(id)) {
+          let updatedJ = { ...j };
+          if (data.name && j.customer?.name !== data.name) {
+            updatedJ.customer = { name: data.name };
+            jobsChanged = true;
+          }
+          if (data.systemKw !== undefined && parseFloat(data.systemKw) !== parseFloat(j.systemSize)) {
+            const oldSize = parseFloat(j.systemSize) || 0;
+            const newSize = parseFloat(data.systemKw) || 0;
+            updatedJ.systemSize = newSize;
+            jobsChanged = true;
+            if (j.status === 'Done' && j.stockDeducted) {
+              const restoredStock = restoreStockForJob(j.deductedStock, stockList);
+              const { updatedStock, deductedRecords } = deductStockForJob(updatedJ, restoredStock);
+              stockList = updatedStock;
+              stockChanged = true;
+              updatedJ.deductedStock = deductedRecords;
+            }
+          }
+          return updatedJ;
+        }
+        return j;
+      });
+
+      if (jobsChanged) {
+        setStore('jobs', jobs);
+      }
+      if (stockChanged) {
+        setStore('stock', stockList);
+      }
+
+      if (newStage && newStage !== oldStage) {
+        syncJobsFromCustomerStage(id, newStage);
+      }
+
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId: id } }));
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId: id } }));
+      }
+      return { data: updated };
+    }
+    if (method === 'delete' && id) {
+      list = list.filter(c => String(c.id) !== String(id));
+      setStore('customers', list);
+
+      // Reconcile and refund any stock deducted from jobs belonging to this customer
+      let jobs = getStore('jobs');
+      let custJobs = jobs.filter(j => String(j.customerId) === String(id));
+      let stockList = getStore('stock');
+      let stockChanged = false;
+      for (const j of custJobs) {
+        if (j.status === 'Done' && j.stockDeducted && Array.isArray(j.deductedStock) && j.deductedStock.length > 0) {
+          stockList = restoreStockForJob(j.deductedStock, stockList);
+          stockChanged = true;
+        }
+      }
+      if (stockChanged) {
+        setStore('stock', stockList);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { customerId: id } }));
+        }
+      }
+      jobs = jobs.filter(j => String(j.customerId) !== String(id));
+      setStore('jobs', jobs);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId: id } }));
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId: id } }));
+      }
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'jobs') {
+    let list = getStore('jobs');
+    const customers = getStore('customers');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const cust = customers.find(c => String(c.id) === String(data.customerId));
+      let newItem = {
+        ...data,
+        id: generateId('job_'),
+        customer: cust ? { name: cust.name } : { name: 'Customer' },
+        stockDeducted: false,
+        deductedStock: []
+      };
+
+      let syncMessage = null;
+      if (newItem.status === 'Done') {
+        let stockList = getStore('stock');
+        const { updatedStock, deductedRecords } = deductStockForJob(newItem, stockList);
+        setStore('stock', updatedStock);
+        newItem.stockDeducted = true;
+        newItem.deductedStock = deductedRecords;
+        if (deductedRecords.length > 0) {
+          const summary = deductedRecords.map(d => `${d.qty}x ${d.name}`).join(', ');
+          syncMessage = `Job marked Done: Deducted ${summary} from warehouse inventory.`;
+        } else {
+          syncMessage = `Job marked Done.`;
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { job: newItem } }));
+        }
+      }
+
+      list.unshift(newItem);
+      setStore('jobs', list);
+
+      // Synchronize customer stage with the new job's status
+      if (newItem.customerId) {
+        syncCustomerStageFromJob(newItem.customerId, newItem.status);
+      }
+
+      return { data: { ...newItem, syncMessage } };
+    }
+    if (method === 'put' && id) {
+      const existingJob = list.find(j => j.id === id);
+      if (!existingJob) {
+        return { data: null };
+      }
+
+      let syncMessage = null;
+      let stockList = getStore('stock');
+      const wasDone = existingJob.status === 'Done';
+      const isDone = (data.status !== undefined ? data.status : existingJob.status) === 'Done';
+      const cust = data.customerId ? customers.find(c => String(c.id) === String(data.customerId)) : existingJob.customer;
+
+      let updatedJob = {
+        ...existingJob,
+        ...data,
+        customer: cust ? { name: cust.name } : existingJob.customer
+      };
+
+      if (!wasDone && isDone) {
+        // Transitioned to Done: deduct stock
+        const { updatedStock, deductedRecords } = deductStockForJob(updatedJob, stockList);
+        setStore('stock', updatedStock);
+        updatedJob.stockDeducted = true;
+        updatedJob.deductedStock = deductedRecords;
+        if (deductedRecords.length > 0) {
+          const summary = deductedRecords.map(d => `${d.qty}x ${d.name}`).join(', ');
+          syncMessage = `Job marked Done: Deducted ${summary} from warehouse inventory.`;
+        } else {
+          syncMessage = `Job marked Done.`;
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { job: updatedJob } }));
+        }
+      } else if (wasDone && !isDone) {
+        // Transitioned from Done to another status: restore stock
+        if (existingJob.stockDeducted && Array.isArray(existingJob.deductedStock) && existingJob.deductedStock.length > 0) {
+          const restoredStock = restoreStockForJob(existingJob.deductedStock, stockList);
+          setStore('stock', restoredStock);
+          const summary = existingJob.deductedStock.map(d => `${d.qty}x ${d.name}`).join(', ');
+          syncMessage = `Job status changed: Restored ${summary} back to inventory.`;
+        }
+        updatedJob.stockDeducted = false;
+        updatedJob.deductedStock = [];
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { job: updatedJob } }));
+        }
+      } else if (wasDone && isDone && existingJob.stockDeducted) {
+        // Remained Done: adjust deduction if systemSize changed
+        const oldSize = parseFloat(existingJob.systemSize) || 0;
+        const newSize = parseFloat(updatedJob.systemSize) || 0;
+        if (Math.abs(oldSize - newSize) > 0.01) {
+          const restoredStock = restoreStockForJob(existingJob.deductedStock, stockList);
+          const { updatedStock, deductedRecords } = deductStockForJob(updatedJob, restoredStock);
+          setStore('stock', updatedStock);
+          updatedJob.deductedStock = deductedRecords;
+          const summary = deductedRecords.map(d => `${d.qty}x ${d.name}`).join(', ');
+          syncMessage = `Job size updated: Adjusted stock deduction to ${summary}.`;
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { job: updatedJob } }));
+          }
+        }
+      }
+
+      list = list.map(j => (j.id === id ? updatedJob : j));
+      setStore('jobs', list);
+
+      // Synchronize customer stage with job's updated status
+      if (updatedJob.customerId) {
+        syncCustomerStageFromJob(updatedJob.customerId, updatedJob.status);
+      }
+
+      return { data: { ...updatedJob, syncMessage } };
+    }
+    if (method === 'delete' && id) {
+      const existingJob = list.find(j => j.id === id);
+      let syncMessage = 'Job deleted.';
+      if (existingJob && existingJob.status === 'Done' && existingJob.stockDeducted && Array.isArray(existingJob.deductedStock) && existingJob.deductedStock.length > 0) {
+        let stockList = getStore('stock');
+        const restoredStock = restoreStockForJob(existingJob.deductedStock, stockList);
+        setStore('stock', restoredStock);
+        const summary = existingJob.deductedStock.map(d => `${d.qty}x ${d.name}`).join(', ');
+        syncMessage = `Job deleted: Restored ${summary} back to warehouse inventory.`;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('solarpro_stock_updated', { detail: { job: existingJob } }));
+        }
+      }
+      list = list.filter(j => j.id !== id);
+      setStore('jobs', list);
+
+      // Reconcile customer stage when job is deleted
+      if (existingJob?.customerId) {
+        syncCustomerStageOnJobDelete(existingJob.customerId, id);
+      }
+
+      return { data: { success: true, syncMessage } };
+    }
+  }
+
+  if (baseRoute === 'stock') {
+    let list = getStore('stock');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const newItem = { ...data, id: generateId('stock_') };
+      list.unshift(newItem);
+      setStore('stock', list);
+      return { data: newItem };
+    }
+    if (method === 'put' && id) {
+      list = list.map(s => (s.id === id ? { ...s, ...data } : s));
+      setStore('stock', list);
+      const updated = list.find(s => s.id === id);
+      return { data: updated };
+    }
+    if (method === 'delete' && id) {
+      list = list.filter(s => s.id !== id);
+      setStore('stock', list);
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'invoices') {
+    let list = getStore('invoices');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const newItem = {
+        ...data,
+        id: generateId('inv_'),
+        invoiceNo: data.invoiceNo || 'INV-' + (list.length + 1).toString().padStart(4, '0')
+      };
+      list.unshift(newItem);
+      setStore('invoices', list);
+      return { data: newItem };
+    }
+    if (method === 'put' && id) {
+      list = list.map(inv => (inv.id === id ? { ...inv, ...data } : inv));
+      setStore('invoices', list);
+      const updated = list.find(inv => inv.id === id);
+      return { data: updated };
+    }
+    if (method === 'delete' && id) {
+      list = list.filter(inv => inv.id !== id);
+      setStore('invoices', list);
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'team') {
+    let list = getStore('team');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const newItem = { ...data, id: generateId('team_') };
+      list.unshift(newItem);
+      setStore('team', list);
+      return { data: newItem };
+    }
+    if (method === 'delete' && id) {
+      list = list.filter(t => t.id !== id);
+      setStore('team', list);
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'settings') {
+    let org = JSON.parse(localStorage.getItem('organization') || JSON.stringify(initialData.organization));
+    if (org && (org.bankName === 'BANK OF BARODA, ADIPUR' || org.bankAccountNo === '71590200001409')) {
+      org.bankName = '';
+      org.bankAccountNo = '';
+      org.bankIfsc = '';
+      org.accountHolderName = '';
+      localStorage.setItem('organization', JSON.stringify(org));
+    }
+    if (normUrl.includes('settings/logo')) {
+      if (data?.logoUrl !== undefined) {
+        org.logoUrl = data.logoUrl;
+        localStorage.setItem('organization', JSON.stringify(org));
+      }
+      return { data: { logoUrl: org.logoUrl || '' } };
+    }
+    if (method === 'get') {
+      return { data: org };
+    }
+    if (method === 'put' || method === 'post') {
+      org = { ...org, ...(data || {}) };
+      localStorage.setItem('organization', JSON.stringify(org));
+      return { data: org };
+    }
+  }
+
+  if (baseRoute === 'admin' || normUrl.includes('admin/')) {
+    let orgs = getStore('organizations');
+    if (normUrl.includes('admin/login')) {
+      const email = (data?.email || '').trim().toLowerCase();
+      const password = data?.password || '';
+
+      const admins = getStore('admins');
+      const matched = admins.find(a => 
+        a.email?.toLowerCase() === email ||
+        (email === 'admin@solarpro' && a.email?.toLowerCase() === 'admin@solarpro.com') ||
+        (email === 'admin@solarpro.com' && a.email?.toLowerCase() === 'admin@solarpro')
+      );
+
+      if (!matched || matched.password !== password) {
+        const err = new Error('Invalid email or password');
+        err.response = { status: 401, data: { error: 'Invalid email or password' } };
+        throw err;
+      }
+
+      return {
+        data: {
+          admin: {
+            id: matched.id || 'admin_solarpro',
+            name: matched.name || 'Platform Admin',
+            email: matched.email || 'admin@solarpro',
+            role: 'platform_admin'
+          },
+          token: 'admin-token-' + (matched.id || 'solarpro')
+        }
+      };
+    }
+    if (normUrl.includes('admin/logout')) {
+      return { data: { success: true } };
+    }
+    if (normUrl.includes('rotate-key') && method === 'post') {
+      const parts = normUrl.split('/');
+      const orgId = parts[parts.indexOf('organizations') + 1];
+      const newKey = 'SP-ROT-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+      orgs = orgs.map(o => (o.id === orgId ? { ...o, licenseKey: newKey } : o));
+      setStore('organizations', orgs);
+      return { data: { licenseKey: newKey, success: true } };
+    }
+    if (normUrl.endsWith('organizations') && method === 'get') {
+      return { data: orgs };
+    }
+    if (normUrl.endsWith('organizations') && method === 'post') {
+      const newOrgId = Date.now().toString();
+      const newOrg = {
+        id: newOrgId,
+        name: data.orgName,
+        slug: data.orgName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
+        licenseKey: 'SP-KEY-' + Math.random().toString(36).substring(2, 10).toUpperCase(),
+        status: data.status || 'trial',
+        trialEndsAt: new Date(Date.now() + (data.trialDays || 14) * 86400000).toISOString(),
+        expiresAt: data.status === 'active' ? new Date(Date.now() + 365 * 86400000).toISOString() : null,
+        phone: data.phone || '',
+        email: data.ownerEmail || '',
+        gstNumber: data.gstNumber || '',
+        billingAddress: data.billingAddress || '',
+        notes: `Owner: ${data.ownerName}`,
+        createdAt: new Date().toISOString(),
+        users: [
+          { id: 'usr_' + Date.now(), name: data.ownerName, email: data.ownerEmail, role: 'owner' }
+        ],
+        _count: { users: 1, customers: 0, jobs: 0, invoices: 0 }
+      };
+      orgs.unshift(newOrg);
+      setStore('organizations', orgs);
+
+      // Register owner in users store with their password for login
+      let usersList = getStore('users');
+      usersList.push({
+        id: 'usr_' + Date.now(),
+        name: data.ownerName,
+        email: (data.ownerEmail || '').trim().toLowerCase(),
+        password: data.ownerPassword,
+        role: 'owner',
+        organizationId: newOrgId,
+        active: true
+      });
+      setStore('users', usersList);
+
+      return { data: newOrg };
+    }
+    if (method === 'put' && id) {
+      orgs = orgs.map(o => (o.id === id ? { ...o, ...data } : o));
+      setStore('organizations', orgs);
+      return { data: orgs.find(o => o.id === id) };
+    }
+    if (method === 'delete' && id) {
+      orgs = orgs.filter(o => o.id !== id);
+      setStore('organizations', orgs);
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'users') {
+    let list = getStore('users');
+    if (method === 'get') {
+      return { data: list };
+    }
+    if (method === 'post') {
+      const newItem = { id: generateId('usr_'), ...data };
+      list.push(newItem);
+      setStore('users', list);
+      return { data: newItem };
+    }
+    if (method === 'delete' && id) {
+      list = list.filter(u => u.id !== id);
+      setStore('users', list);
+      return { data: { success: true } };
+    }
+  }
+
+  if (baseRoute === 'auth') {
+    if (normUrl.includes('login')) {
+      const email = (data?.email || '').trim().toLowerCase();
+      const password = data?.password || '';
+
+      // Strictly disallow admin account from logging into user dashboard
+      if (email === 'admin@solarpro' || email === 'admin@solarpro.com') {
+        const err = new Error('This admin account is restricted to the Admin Dashboard. Please switch to the Admin Dashboard tab.');
+        err.response = {
+          status: 403,
+          data: { error: 'This admin account is restricted to the Admin Dashboard. Please switch to the Admin Dashboard tab.' }
+        };
+        throw err;
+      }
+
+      let users = getStore('users');
+      let matched = users.find(u => u.email?.toLowerCase() === email);
+
+      if (!matched || (matched.password && matched.password !== password)) {
+        const err = new Error('Invalid email or password');
+        err.response = { status: 401, data: { error: 'Invalid email or password' } };
+        throw err;
+      }
+
+      let orgs = getStore('organizations');
+      let userOrg = (orgs || []).find(o => o.id === matched?.organizationId);
+      if (!userOrg) {
+        userOrg = JSON.parse(localStorage.getItem('organization') || JSON.stringify(initialData.organization));
+      }
+
+      if (userOrg.status === 'suspended' || userOrg.status === 'cancelled') {
+        const err = new Error(`License is ${userOrg.status}. Please contact administrator.`);
+        err.response = { status: 403, data: { error: `License is ${userOrg.status}. Please contact administrator.` } };
+        throw err;
+      }
+
+      return {
+        data: {
+          user: { id: matched.id, name: matched.name, email: matched.email, role: matched.role },
+          token: 'user-token-' + matched.id,
+          organization: userOrg
+        }
+      };
+    }
+    if (normUrl.includes('logout')) {
+      return { data: { success: true } };
+    }
+    if (normUrl.includes('invite')) {
+      let userList = getStore('users');
+      const newUser = { id: Date.now().toString(), ...data };
+      userList.push(newUser);
+      setStore('users', userList);
+      return { data: { success: true, user: newUser } };
+    }
+  }
+
+  return { data: [] };
+}

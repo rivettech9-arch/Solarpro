@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: https://* http://*; object-src 'none'; base-uri 'self'; frame-ancestors 'none';" />
+    <title>SolarPro — Business Manager</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☀️</text></svg>" />
+    <style>
+      *, *::before, *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+      }
+      html {
+        font-size: 16px;
+        -webkit-text-size-adjust: 100%;
+        text-rendering: optimizeLegibility;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        background: #f8fafc;
+        color: #0f172a;
+        font-size: 16px;
+        line-height: 1.5;
+        letter-spacing: 0.01em;
+        overflow: hidden;
+      }
+      #root {
+        height: 100%;
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      input, select, textarea, button {
+        font-family: inherit;
+        font-size: inherit;
+      }
+      table th, table td {
+        line-height: 1.5;
+      }
+      p, label, span {
+        line-height: 1.5;
+      }
+
+      /* Responsive Layout Utilities */
+      .app-layout {
+        display: flex;
+        height: 100%;
+        width: 100%;
+        max-width: 100%;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .app-sidebar {
+        width: 240px;
+        background: #0f172a;
+        display: flex;
+        flex-direction: column;
+        padding: 20px 14px;
+        flex-shrink: 0;
+        z-index: 100;
+        transition: transform 0.25s ease;
+      }
+
+      .app-sidebar-backdrop {
+        display: none;
+      }
+
+      .mobile-menu-btn {
+        display: none;
+      }
+
+      .app-main-canvas {
+        flex: 1;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 20px 24px;
+        width: 100%;
+        box-sizing: border-box;
+        overscroll-behavior: contain;
+      }
+
+      .app-topbar {
+        height: 60px;
+        padding: 0 28px;
+        border-bottom: 1px solid #e2e8f0;
+        background: white;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-shrink: 0;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .table-card {
+        background: white;
+        border: 1px solid #e2e8f0;
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      .table-responsive {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+      }
+
+      @media (max-width: 900px) {
+        .mobile-menu-btn {
+          display: inline-flex !important;
+        }
+
+        .app-sidebar {
+          position: fixed;
+          top: 0;
+          bottom: 0;
+          left: 0;
+          transform: translateX(-100%);
+          box-shadow: 4px 0 25px rgba(0,0,0,0.4);
+        }
+
+        .app-sidebar.open {
+          transform: translateX(0);
+        }
+
+        .app-sidebar-backdrop.open {
+          display: block;
+          position: fixed;
+          inset: 0;
+          background: rgba(15, 23, 42, 0.6);
+          backdrop-filter: blur(2px);
+          z-index: 99;
+        }
+
+        .app-topbar {
+          padding: 0 16px;
+        }
+
+        .app-main-canvas {
+          padding: 16px 14px;
+        }
+
+        .user-email-text {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
