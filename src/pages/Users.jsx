@@ -50,7 +50,7 @@ export default function Users() {
 
     // Fetch live users
     api.get('/users').then(res => {
-      if (Array.isArray(res.data) && res.data.length > 0) {
+      if (Array.isArray(res.data)) {
         setUserList(res.data);
       }
     }).catch(() => {});
@@ -63,24 +63,42 @@ export default function Users() {
 
   async function createUser() {
     setError(''); setSuccess('');
-    if (!form.name.trim() || !form.email.trim() || !form.password) return setError('All fields are required');
-    if (form.password.length < 6) return setError('Password must be at least 6 characters');
+    const name = form.name.trim();
+    const email = form.email.trim().toLowerCase();
+    const password = form.password.trim();
+
+    if (!name || !email || !password) return setError('All fields are required');
+    if (password.length < 6) return setError('Password must be at least 6 characters');
     setLoading(true);
     try {
-      const res = await api.post('/users', form).catch(() => {});
-      const newUser = res?.data || { id: Date.now().toString(), name: form.name, email: form.email, role: form.role };
+      const res = await api.post('/users', { ...form, name, email, password });
+      const newUser = res?.data || { id: Date.now().toString(), name, email, password, role: form.role };
       setUserList(prev => {
-        const next = [...prev, newUser];
-        localStorage.setItem('solarpro_mock_users', JSON.stringify(next));
-        return next;
+        const filtered = prev.filter(u => u.email?.toLowerCase() !== email);
+        return [...filtered, newUser];
       });
-      setSuccess(`✅ User account for "${form.name}" created! They can now sign in at /login with their credentials.`);
+      setSuccess(`✅ User account for "${name}" created! They can now sign in at /login with their credentials.`);
       setForm(EMPTY);
       setShowForm(false);
     } catch (err) {
       setError((err.isNetworkError ? 'Network error — check your connection' : (err.response?.data?.error?.message || err.response?.data?.error)) || 'Failed to create user');
     }
     setLoading(false);
+  }
+
+  async function handleDeleteUser(u) {
+    if (currentUser?.email?.toLowerCase() === u.email?.toLowerCase()) {
+      return alert('You cannot delete your own active user account.');
+    }
+    if (!confirm(`Are you sure you want to remove user "${u.name}" (${u.email})?`)) return;
+    try {
+      await api.delete(`/users/${u.id || u.email}`);
+      setUserList(prev => prev.filter(user => (user.id || user.email) !== (u.id || u.email)));
+      setSuccess(`🗑️ User account "${u.name}" was successfully removed.`);
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err) {
+      alert((err.isNetworkError ? 'Network error — check your connection' : (err.response?.data?.error?.message || err.response?.data?.error)) || 'Failed to delete user');
+    }
   }
 
   function handleSwitchUser(u) {
@@ -195,7 +213,7 @@ export default function Users() {
           <table style={{ width: '100%', minWidth: 580, borderCollapse: 'collapse', fontSize: 14 }}>
             <thead>
               <tr style={{ background: '#f8fafc' }}>
-                {['User', 'Email', 'Role', 'Status', 'Session'].map(h => (
+                {['User', 'Email', 'Role', 'Status', 'Session / Actions'].map(h => (
                   <th key={h} style={{ textAlign: 'left', padding: '14px 18px', color: '#64748b', fontWeight: 600, borderBottom: '1px solid #e2e8f0', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                     {h}
                   </th>
@@ -229,24 +247,44 @@ export default function Users() {
                       {isCurrent ? (
                         <span style={{ fontSize: 12, color: '#166534', fontWeight: 600 }}>● Currently signed in</span>
                       ) : (
-                        <button
-                          onClick={() => handleSwitchUser(u)}
-                          style={{
-                            padding: '6px 14px',
-                            background: 'white',
-                            border: '1px solid #cbd5e1',
-                            borderRadius: 6,
-                            fontSize: 12,
-                            color: '#1e293b',
-                            cursor: 'pointer',
-                            fontWeight: 600,
-                            transition: 'all 0.15s ease'
-                          }}
-                          onMouseOver={e => { e.currentTarget.style.background = '#f1f5f9'; }}
-                          onMouseOut={e => { e.currentTarget.style.background = 'white'; }}
-                        >
-                          Switch to this user
-                        </button>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <button
+                            onClick={() => handleSwitchUser(u)}
+                            style={{
+                              padding: '6px 14px',
+                              background: 'white',
+                              border: '1px solid #cbd5e1',
+                              borderRadius: 6,
+                              fontSize: 12,
+                              color: '#1e293b',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              transition: 'all 0.15s ease'
+                            }}
+                            onMouseOver={e => { e.currentTarget.style.background = '#f1f5f9'; }}
+                            onMouseOut={e => { e.currentTarget.style.background = 'white'; }}
+                          >
+                            Switch
+                          </button>
+                          <button
+                            onClick={() => handleDeleteUser(u)}
+                            style={{
+                              padding: '6px 12px',
+                              background: '#fef2f2',
+                              border: '1px solid #fecaca',
+                              borderRadius: 6,
+                              fontSize: 12,
+                              color: '#b91c1c',
+                              cursor: 'pointer',
+                              fontWeight: 600,
+                              transition: 'all 0.15s ease'
+                            }}
+                            onMouseOver={e => { e.currentTarget.style.background = '#fee2e2'; }}
+                            onMouseOut={e => { e.currentTarget.style.background = '#fef2f2'; }}
+                          >
+                            Delete
+                          </button>
+                        </div>
                       )}
                     </td>
                   </tr>

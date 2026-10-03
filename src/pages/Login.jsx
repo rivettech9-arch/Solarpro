@@ -46,6 +46,7 @@ export default function Login() {
 
     try {
       const cleanEmail = (email || '').trim().toLowerCase();
+      const cleanPassword = (password || '').trim();
 
       // Rule: admin@solarpro is strictly restricted to the Admin Dashboard
       if (targetDashboard === 'user' && (cleanEmail === 'admin@solarpro' || cleanEmail === 'admin@solarpro.com')) {
@@ -54,7 +55,31 @@ export default function Login() {
 
       if (targetDashboard === 'admin') {
         // Authenticate into Admin Dashboard
-        const res = await adminApi.post('/admin/login', { email: cleanEmail, password });
+        const res = await adminApi.post('/admin/login', { email: cleanEmail, password: cleanPassword });
+
+        // If credentials belong to a licensee owner, sign them in to their business portal
+        if (res.data?.userType === 'licensee' || res.data?.user) {
+          sessionStorage.setItem('hasSession', 'true');
+          const loggedUser = res.data?.user || { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'owner' };
+          sessionStorage.setItem('user', JSON.stringify(loggedUser));
+          sessionStorage.removeItem('adminHasSession');
+          sessionStorage.removeItem('adminUser');
+          localStorage.removeItem('hasSession');
+          localStorage.removeItem('adminHasSession');
+          localStorage.removeItem('user');
+          localStorage.removeItem('adminUser');
+
+          if (res.data?.organization) {
+            localStorage.setItem('organization', JSON.stringify(res.data.organization));
+          }
+
+          window.dispatchEvent(new Event('userUpdated'));
+          window.dispatchEvent(new Event('organizationUpdated'));
+          navigate('/');
+          return;
+        }
+
+        // Platform Superadmin session
         sessionStorage.setItem('adminHasSession', 'true');
         sessionStorage.removeItem('hasSession');
         sessionStorage.removeItem('user');
@@ -76,12 +101,12 @@ export default function Login() {
       if (isFirebaseConfigured && auth) {
         try {
           try { await setPersistence(auth, browserSessionPersistence); } catch {}
-          const userCred = await signInWithEmailAndPassword(auth, email, password);
+          const userCred = await signInWithEmailAndPassword(auth, cleanEmail, cleanPassword);
           const fbUser = userCred.user;
 
           const sessionUser = {
             uid: fbUser.uid,
-            name: fbUser.displayName || email.split('@')[0],
+            name: fbUser.displayName || cleanEmail.split('@')[0],
             email: fbUser.email,
             role: 'user',
           };
@@ -100,11 +125,11 @@ export default function Login() {
           navigate('/');
           return;
         } catch (fbErr) {
-          // If Firebase rejects, attempt local database / mock fallback for user accounts
+          // If Firebase rejects (e.g. user not found in Firebase Auth), attempt local database / mock fallback
           try {
-            const res = await api.post('/auth/login', { email: cleanEmail, password });
+            const res = await api.post('/auth/login', { email: cleanEmail, password: cleanPassword });
             sessionStorage.setItem('hasSession', 'true');
-            const loggedUser = res.data?.user || { name: email.split('@')[0], email, role: 'user' };
+            const loggedUser = res.data?.user || { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'user' };
             sessionStorage.setItem('user', JSON.stringify(loggedUser));
             sessionStorage.removeItem('adminHasSession');
             sessionStorage.removeItem('adminUser');
@@ -121,18 +146,12 @@ export default function Login() {
             window.dispatchEvent(new Event('organizationUpdated'));
             navigate('/');
             return;
-          } catch {
-            let msg = 'Invalid email or password.';
-            if (fbErr.code === 'auth/invalid-credential' || fbErr.code === 'auth/user-not-found' || fbErr.code === 'auth/wrong-password') {
-              msg = 'Invalid email or password.';
-            } else if (fbErr.code === 'auth/too-many-requests') {
+          } catch (localErr) {
+            let msg = localErr.response?.data?.error || localErr.message || 'Invalid email or password.';
+            if (fbErr.code === 'auth/too-many-requests') {
               msg = 'Too many failed login attempts. Please try again later.';
             } else if (fbErr.code === 'auth/invalid-email') {
               msg = 'Please enter a valid email address.';
-            } else if (fbErr.code === 'auth/network-request-failed') {
-              msg = 'Network error — could not reach Firebase authentication server.';
-            } else if (fbErr.message) {
-              msg = fbErr.message;
             }
             throw new Error(msg);
           }
@@ -140,9 +159,9 @@ export default function Login() {
       }
 
       // 2. Fallback to API / local database authentication
-      const res = await api.post('/auth/login', { email: cleanEmail, password });
+      const res = await api.post('/auth/login', { email: cleanEmail, password: cleanPassword });
       sessionStorage.setItem('hasSession', 'true');
-      const loggedUser = res.data?.user || { name: email.split('@')[0], email, role: 'user' };
+      const loggedUser = res.data?.user || { name: cleanEmail.split('@')[0], email: cleanEmail, role: 'user' };
       sessionStorage.setItem('user', JSON.stringify(loggedUser));
       sessionStorage.removeItem('adminHasSession');
       sessionStorage.removeItem('adminUser');

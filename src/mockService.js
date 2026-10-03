@@ -374,7 +374,9 @@ function syncJobsFromCustomerStage(customerId, newStage) {
 
 export function handleMockRequest(method, url, data) {
   const normUrl = url.replace(/^\/api/, '').replace(/^\//, '');
-  const [baseRoute, id] = normUrl.split('/');
+  const parts = normUrl.split('/').filter(Boolean);
+  const baseRoute = parts[0] || '';
+  const id = parts[1] || '';
 
   if (baseRoute === 'customers') {
     let list = getStore('customers');
@@ -718,9 +720,12 @@ export function handleMockRequest(method, url, data) {
 
   if (baseRoute === 'admin' || normUrl.includes('admin/')) {
     let orgs = getStore('organizations');
+    const orgIdx = parts.indexOf('organizations');
+    const targetOrgId = orgIdx !== -1 && parts.length > orgIdx + 1 ? parts[orgIdx + 1] : id;
+
     if (normUrl.includes('admin/login')) {
       const email = (data?.email || '').trim().toLowerCase();
-      const password = data?.password || '';
+      const password = (data?.password || '').trim();
 
       const admins = getStore('admins');
       const matched = admins.find(a => 
@@ -729,32 +734,55 @@ export function handleMockRequest(method, url, data) {
         (email === 'admin@solarpro.com' && a.email?.toLowerCase() === 'admin@solarpro')
       );
 
-      if (!matched || matched.password !== password) {
-        const err = new Error('Invalid email or password');
-        err.response = { status: 401, data: { error: 'Invalid email or password' } };
-        throw err;
+      if (matched && matched.password === password) {
+        return {
+          data: {
+            admin: {
+              id: matched.id || 'admin_solarpro',
+              name: matched.name || 'Platform Admin',
+              email: matched.email || 'admin@solarpro',
+              role: 'platform_admin'
+            },
+            token: 'admin-token-' + (matched.id || 'solarpro')
+          }
+        };
       }
 
-      return {
-        data: {
-          admin: {
-            id: matched.id || 'admin_solarpro',
-            name: matched.name || 'Platform Admin',
-            email: matched.email || 'admin@solarpro',
-            role: 'platform_admin'
-          },
-          token: 'admin-token-' + (matched.id || 'solarpro')
+      // Check if credentials match a registered licensee owner or user
+      let users = getStore('users');
+      let matchedUser = users.find(u => u.email?.toLowerCase() === email);
+      if (matchedUser && matchedUser.password === password) {
+        let userOrg = (orgs || []).find(o => String(o.id) === String(matchedUser?.organizationId));
+        if (!userOrg) {
+          userOrg = JSON.parse(localStorage.getItem('organization') || JSON.stringify(initialData.organization));
         }
-      };
+        if (userOrg.status === 'suspended' || userOrg.status === 'cancelled') {
+          const err = new Error(`License is ${userOrg.status}. Please contact administrator.`);
+          err.response = { status: 403, data: { error: `License is ${userOrg.status}. Please contact administrator.` } };
+          throw err;
+        }
+        return {
+          data: {
+            userType: 'licensee',
+            user: { id: matchedUser.id, name: matchedUser.name, email: matchedUser.email, role: matchedUser.role },
+            token: 'user-token-' + matchedUser.id,
+            organization: userOrg
+          }
+        };
+      }
+
+      const err = new Error('Invalid email or password');
+      err.response = { status: 401, data: { error: 'Invalid email or password' } };
+      throw err;
     }
     if (normUrl.includes('admin/logout')) {
       return { data: { success: true } };
     }
     if (normUrl.includes('rotate-key') && method === 'post') {
       const parts = normUrl.split('/');
-      const orgId = parts[parts.indexOf('organizations') + 1];
+      const orgId = parts[parts.indexOf('organizations') + 1] || targetOrgId;
       const newKey = 'SP-ROT-' + Math.random().toString(36).substring(2, 10).toUpperCase();
-      orgs = orgs.map(o => (o.id === orgId ? { ...o, licenseKey: newKey } : o));
+      orgs = orgs.map(o => (String(o.id) === String(orgId) ? { ...o, licenseKey: newKey } : o));
       setStore('organizations', orgs);
       return { data: { licenseKey: newKey, success: true } };
     }
@@ -763,22 +791,28 @@ export function handleMockRequest(method, url, data) {
     }
     if (normUrl.endsWith('organizations') && method === 'post') {
       const newOrgId = Date.now().toString();
+      const cleanEmail = (data.ownerEmail || '').trim().toLowerCase();
+      const cleanPassword = (data.ownerPassword || '').trim();
+      const cleanOrgName = (data.orgName || '').trim();
+      const cleanOwnerName = (data.ownerName || '').trim();
+
       const newOrg = {
         id: newOrgId,
-        name: data.orgName,
-        slug: data.orgName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
+        name: cleanOrgName,
+        slug: cleanOrgName.toLowerCase().replace(/[^a-z0-9]/g, '-'),
         licenseKey: 'SP-KEY-' + Math.random().toString(36).substring(2, 10).toUpperCase(),
         status: data.status || 'trial',
         trialEndsAt: new Date(Date.now() + (data.trialDays || 14) * 86400000).toISOString(),
         expiresAt: data.status === 'active' ? new Date(Date.now() + 365 * 86400000).toISOString() : null,
-        phone: data.phone || '',
-        email: data.ownerEmail || '',
-        gstNumber: data.gstNumber || '',
-        billingAddress: data.billingAddress || '',
-        notes: `Owner: ${data.ownerName}`,
+        phone: (data.phone || '').trim(),
+        email: cleanEmail,
+        ownerPassword: cleanPassword,
+        gstNumber: (data.gstNumber || '').trim(),
+        billingAddress: (data.billingAddress || '').trim(),
+        notes: `Owner: ${cleanOwnerName}`,
         createdAt: new Date().toISOString(),
         users: [
-          { id: 'usr_' + Date.now(), name: data.ownerName, email: data.ownerEmail, role: 'owner' }
+          { id: 'usr_' + Date.now(), name: cleanOwnerName, email: cleanEmail, role: 'owner', password: cleanPassword }
         ],
         _count: { users: 1, customers: 0, jobs: 0, invoices: 0 }
       };
@@ -787,11 +821,12 @@ export function handleMockRequest(method, url, data) {
 
       // Register owner in users store with their password for login
       let usersList = getStore('users');
+      usersList = usersList.filter(u => u.email?.toLowerCase() !== cleanEmail);
       usersList.push({
         id: 'usr_' + Date.now(),
-        name: data.ownerName,
-        email: (data.ownerEmail || '').trim().toLowerCase(),
-        password: data.ownerPassword,
+        name: cleanOwnerName,
+        email: cleanEmail,
+        password: cleanPassword,
         role: 'owner',
         organizationId: newOrgId,
         active: true
@@ -800,14 +835,32 @@ export function handleMockRequest(method, url, data) {
 
       return { data: newOrg };
     }
-    if (method === 'put' && id) {
-      orgs = orgs.map(o => (o.id === id ? { ...o, ...data } : o));
+    if (method === 'put' && targetOrgId && targetOrgId !== 'organizations') {
+      orgs = orgs.map(o => (String(o.id) === String(targetOrgId) ? { ...o, ...data } : o));
       setStore('organizations', orgs);
-      return { data: orgs.find(o => o.id === id) };
+      return { data: orgs.find(o => String(o.id) === String(targetOrgId)) };
     }
-    if (method === 'delete' && id) {
-      orgs = orgs.filter(o => o.id !== id);
+    if (method === 'delete' && targetOrgId && targetOrgId !== 'organizations') {
+      const deletedOrg = orgs.find(o => String(o.id) === String(targetOrgId));
+      orgs = orgs.filter(o => String(o.id) !== String(targetOrgId));
       setStore('organizations', orgs);
+
+      // Remove associated users from users store
+      let usersList = getStore('users');
+      usersList = usersList.filter(u => 
+        String(u.organizationId) !== String(targetOrgId) &&
+        u.email?.toLowerCase() !== deletedOrg?.email?.toLowerCase() &&
+        u.email?.toLowerCase() !== deletedOrg?.users?.[0]?.email?.toLowerCase()
+      );
+      setStore('users', usersList);
+
+      try {
+        const currentOrg = JSON.parse(localStorage.getItem('organization') || '{}');
+        if (String(currentOrg.id) === String(targetOrgId)) {
+          localStorage.setItem('organization', JSON.stringify(initialData.organization));
+        }
+      } catch {}
+
       return { data: { success: true } };
     }
   }
@@ -818,13 +871,25 @@ export function handleMockRequest(method, url, data) {
       return { data: list };
     }
     if (method === 'post') {
-      const newItem = { id: generateId('usr_'), ...data };
+      const cleanEmail = (data?.email || '').trim().toLowerCase();
+      const cleanPassword = (data?.password || '').trim();
+      const cleanName = (data?.name || '').trim();
+      const newItem = {
+        id: generateId('usr_'),
+        ...data,
+        name: cleanName,
+        email: cleanEmail,
+        password: cleanPassword,
+        role: data?.role || 'technician',
+        active: true
+      };
+      list = list.filter(u => u.email?.toLowerCase() !== cleanEmail);
       list.push(newItem);
       setStore('users', list);
       return { data: newItem };
     }
     if (method === 'delete' && id) {
-      list = list.filter(u => u.id !== id);
+      list = list.filter(u => String(u.id) !== String(id) && u.email?.toLowerCase() !== String(id).toLowerCase());
       setStore('users', list);
       return { data: { success: true } };
     }
@@ -833,7 +898,7 @@ export function handleMockRequest(method, url, data) {
   if (baseRoute === 'auth') {
     if (normUrl.includes('login')) {
       const email = (data?.email || '').trim().toLowerCase();
-      const password = data?.password || '';
+      const password = (data?.password || '').trim();
 
       // Strictly disallow admin account from logging into user dashboard
       if (email === 'admin@solarpro' || email === 'admin@solarpro.com') {
@@ -855,7 +920,7 @@ export function handleMockRequest(method, url, data) {
       }
 
       let orgs = getStore('organizations');
-      let userOrg = (orgs || []).find(o => o.id === matched?.organizationId);
+      let userOrg = (orgs || []).find(o => String(o.id) === String(matched?.organizationId));
       if (!userOrg) {
         userOrg = JSON.parse(localStorage.getItem('organization') || JSON.stringify(initialData.organization));
       }

@@ -59,15 +59,26 @@ export default function AdminDashboard() {
   async function createOrg() {
     setError('');
     setSuccessMsg('');
-    if (!form.orgName || !form.ownerName || !form.ownerEmail || !form.ownerPassword) return setError('All fields required');
-    if (!NAME_RE.test(form.ownerName)) return setError("Owner's name can only contain letters and spaces");
+    const orgName = (form.orgName || '').trim();
+    const ownerName = (form.ownerName || '').trim();
+    const ownerEmail = (form.ownerEmail || '').trim().toLowerCase();
+    const ownerPassword = (form.ownerPassword || '').trim();
+
+    if (!orgName || !ownerName || !ownerEmail || !ownerPassword) return setError('All fields required');
+    if (!NAME_RE.test(ownerName)) return setError("Owner's name can only contain letters and spaces");
     setLoading(true);
     try {
-      const res = await adminApi.post('/admin/organizations', form);
+      const res = await adminApi.post('/admin/organizations', {
+        ...form,
+        orgName,
+        ownerName,
+        ownerEmail,
+        ownerPassword
+      });
       const created = res.data;
       setForm(EMPTY);
       setShowForm(false);
-      setSuccessMsg(`✅ License issued for "${created.name}"! Owner login: ${form.ownerEmail}.`);
+      setSuccessMsg(`✅ License issued for "${created.name}"! Login email: ${ownerEmail} | Password: ${ownerPassword}`);
       load();
     } catch (err) {
       setError((err.isNetworkError ? 'Network error — check your connection' : (err.response?.data?.error?.message || err.response?.data?.error)) || 'Failed to create license');
@@ -102,13 +113,12 @@ export default function AdminDashboard() {
   }
 
   async function removeLicense(org) {
-    if (!confirm(`Permanently remove the license for "${org.name}"? This deletes ALL of their data — customers, jobs, invoices, team, users — and cannot be undone.`)) return;
-    const typed = prompt(`Type the business name "${org.name}" to confirm permanent deletion:`);
-    if (typed !== org.name) { if (typed !== null) alert('Name did not match — deletion cancelled.'); return; }
+    if (!confirm(`Permanently remove the license for "${org.name}"? This deletes ALL associated tenant data (customers, jobs, users, invoices) and cannot be undone.`)) return;
     try {
       await adminApi.delete(`/admin/organizations/${org.id}`);
       if (expanded === org.id) setExpanded(null);
-      load();
+      await load();
+      setSuccessMsg(`🗑️ License and user records for "${org.name}" were successfully removed.`);
     } catch (err) { alert((err.isNetworkError ? 'Network error — check your connection' : (err.response?.data?.error?.message || err.response?.data?.error)) || 'Failed to remove license'); }
   }
 
@@ -122,7 +132,7 @@ export default function AdminDashboard() {
       localStorage.removeItem('adminUser');
       localStorage.removeItem('hasSession');
       localStorage.removeItem('user');
-      navigate('/login?target=admin');
+      navigate('/login');
     });
   }
 
@@ -229,6 +239,9 @@ export default function AdminDashboard() {
                           <div style={{ fontSize:13, color:'#334155', lineHeight:2 }}>
                             <div><strong>Owner:</strong> {o.users?.[0]?.name || (o.notes?.startsWith('Owner: ') ? o.notes.replace('Owner: ', '') : 'Admin')}</div>
                             <div><strong>Owner email:</strong> {o.users?.[0]?.email || o.email || '—'}</div>
+                            {(o.ownerPassword || o.users?.[0]?.password) && (
+                              <div><strong>Initial password:</strong> <span style={{ fontFamily:'monospace', background:'#e2e8f0', padding:'2px 6px', borderRadius:4, fontSize:12 }}>{o.ownerPassword || o.users?.[0]?.password}</span></div>
+                            )}
                             <div><strong>License created:</strong> {o.createdAt ? new Date(o.createdAt).toLocaleDateString() : 'Active'}</div>
                             <div><strong>Slug:</strong> {o.slug || (o.name?.toLowerCase().replace(/[^a-z0-9]/g, '-') || 'tenant')}</div>
                             <div><strong>Current status:</strong> {statusBadge(o.status)}</div>
