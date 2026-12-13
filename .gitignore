@@ -2,10 +2,13 @@
 node_modules/
 dist/
 
-# Environment variables
+# Environment variables & signing keys
 .env
 .env.local
 .env.*.local
+*.keystore
+*.jks
+keystore.properties
 
 # Desktop & Mobile wrappers/artifacts
 desktop/node_modules/
