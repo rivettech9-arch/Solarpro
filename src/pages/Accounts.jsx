@@ -135,33 +135,13 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
   const discAmt = discRate > 0 ? (subtotal * discRate / 100) : (parseFloat(inv.discount) || 0);
   const taxable = Math.max(0, subtotal - discAmt);
 
-  const defaultRate = items.length > 0 && items[0].gstRate !== undefined && items[0].gstRate !== null && items[0].gstRate !== ''
-    ? parseFloat(items[0].gstRate)
-    : ((inv.gstRate !== undefined && inv.gstRate !== null && inv.gstRate !== '') ? parseFloat(inv.gstRate) : 0);
-
-  const totalGst = items.reduce((s, it) => {
-    const itemTax = (parseFloat(it.qty) || 0) * (parseFloat(it.price) || 0);
-    const r = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultRate;
-    return s + (itemTax * (r / 100));
-  }, 0);
-
-  const effectiveGst = discRate > 0 ? (totalGst * (1 - discRate / 100)) : totalGst;
-  const grandTotal = inv.total !== undefined ? Number(inv.total) : Math.round((taxable + effectiveGst) * 100) / 100;
-
-  // Inter-state check (SGST + CGST vs IGST)
-  const orgStatePrefix = org.state ? org.state.split('-')[0].trim().toLowerCase() : '';
-  const supplyStatePrefix = placeOfSupply ? placeOfSupply.split('-')[0].trim().toLowerCase() : '';
-  const isInterState = Boolean(orgStatePrefix && supplyStatePrefix && orgStatePrefix !== supplyStatePrefix);
-  
-  // Rate for display (e.g. 5% -> 2.5% SGST + 2.5% CGST)
-  const halfRate = defaultRate / 2;
-  const halfGstAmt = effectiveGst / 2;
+  const grandTotal = inv.total !== undefined ? Number(inv.total) : Math.round(taxable * 100) / 100;
 
   function print() {
-    const html = document.getElementById('inv-printable').innerHTML;
-    const w = window.open('', '_blank');
-    w.document.write(`<!DOCTYPE html><html><head><title>Tax Invoice - ${invoiceNo}</title>
-    <style>
+    const printableEl = document.getElementById('inv-printable');
+    if (!printableEl) return;
+    const html = printableEl.innerHTML;
+    const printStyles = `
       @page {
         size: A4 portrait;
         margin: 12mm 15mm;
@@ -219,19 +199,60 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
         font-weight: 800;
         padding: 7px 6px;
       }
-    </style></head><body><div class="bill-container">${html}</div></body></html>`);
-    w.document.close();
+    `;
+
+    // Electron Desktop: open dedicated Print Preview & Save PDF window
+    if (typeof window !== 'undefined' && window.__electronPrint?.openPreview) {
+      const fullDoc = `<!DOCTYPE html><html><head><meta charset="UTF-8" /><title>Tax Invoice - ${invoiceNo}</title><style>${printStyles}</style></head><body><div class="bill-container">${html}</div></body></html>`;
+      window.__electronPrint.openPreview(fullDoc, `Tax-Invoice-${invoiceNo || 'SolarPro'}.pdf`);
+      return;
+    }
+
+    // Web & Mobile WebView: print via temporary @media print container (avoids blocked window.open popups)
+    const oldStyle = document.getElementById('solarpro-print-style');
+    const oldMount = document.getElementById('solarpro-print-mount');
+    if (oldStyle) oldStyle.remove();
+    if (oldMount) oldMount.remove();
+
+    const styleEl = document.createElement('style');
+    styleEl.id = 'solarpro-print-style';
+    styleEl.textContent = `
+      #solarpro-print-mount { display: none; }
+      @media print {
+        ${printStyles}
+        html, body {
+          height: auto !important;
+          overflow: visible !important;
+          background: #ffffff !important;
+        }
+        #root { display: none !important; }
+        #solarpro-print-mount { display: block !important; width: 100%; }
+      }
+    `;
+
+    const mountEl = document.createElement('div');
+    mountEl.id = 'solarpro-print-mount';
+    mountEl.innerHTML = `<div class="bill-container">${html}</div>`;
+
+    document.head.appendChild(styleEl);
+    document.body.appendChild(mountEl);
+
+    const cleanup = () => {
+      styleEl.remove();
+      mountEl.remove();
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
     setTimeout(() => {
-      w.focus();
-      w.print();
-    }, 250);
+      window.print();
+    }, 100);
   }
 
   return (
-    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
-      <div style={{ background: '#ffffff', borderRadius: 14, width: 840, maxHeight: '95vh', overflow: 'auto', boxShadow: '0 25px 50px rgba(0,0,0,0.3)', display: 'flex', flexDirection: 'column' }}>
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.65)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
+      <div style={{ background: '#ffffff', borderRadius: 14, width: '100%', maxWidth: 840, maxHeight: '95vh', overflow: 'auto', boxShadow: '0 25px 50px rgba(0,0,0,0.3)', display: 'flex', flexDirection: 'column' }}>
         {/* Header Action Bar */}
-        <div style={{ padding: '16px 24px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', borderRadius: '14px 14px 0 0' }}>
+        <div style={{ padding: '16px 24px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, background: '#f8fafc', borderRadius: '14px 14px 0 0' }}>
           <div>
             <h3 style={{ fontSize: 16, fontWeight: 700, margin: 0, color: '#0f172a' }}>
               Tax Invoice Preview{invoiceNo ? ` — ${invoiceNo}` : ''}
@@ -379,24 +400,19 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
             <table className="bill-table" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 0, fontSize: 11.5 }}>
               <thead>
                 <tr style={{ backgroundColor: '#00adef', color: '#ffffff' }}>
-                  <th style={{ width: '5%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}> </th>
-                  <th style={{ width: '33%', textAlign: 'left', padding: '7px 8px', color: '#ffffff', fontWeight: 700 }}>Item name</th>
-                  <th style={{ width: '12%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}>HSN/ SAC</th>
-                  <th style={{ width: '9%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}>Quantity</th>
-                  <th style={{ width: '8%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}>Unit</th>
-                  <th style={{ width: '14%', textAlign: 'right', padding: '7px 6px', color: '#ffffff', fontWeight: 700 }}>Price/ Unit</th>
-                  <th style={{ width: '11%', textAlign: 'right', padding: '7px 6px', color: '#ffffff', fontWeight: 700 }}>GST</th>
-                  <th style={{ width: '10%', textAlign: 'right', padding: '7px 8px', color: '#ffffff', fontWeight: 700 }}>Amount</th>
+                  <th style={{ width: '6%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}> </th>
+                  <th style={{ width: '42%', textAlign: 'left', padding: '7px 8px', color: '#ffffff', fontWeight: 700 }}>Item name</th>
+                  <th style={{ width: '11%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}>Quantity</th>
+                  <th style={{ width: '10%', textAlign: 'center', padding: '7px 4px', color: '#ffffff', fontWeight: 700 }}>Unit</th>
+                  <th style={{ width: '16%', textAlign: 'right', padding: '7px 6px', color: '#ffffff', fontWeight: 700 }}>Price/ Unit</th>
+                  <th style={{ width: '15%', textAlign: 'right', padding: '7px 8px', color: '#ffffff', fontWeight: 700 }}>Amount</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((it, idx) => {
                   const itQty = parseFloat(it.qty) || 0;
                   const itPrice = parseFloat(it.price) || 0;
-                  const itTaxable = itQty * itPrice;
-                  const itRate = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultRate;
-                  const itGst = itTaxable * (itRate / 100);
-                  const itAmount = itTaxable + itGst;
+                  const itAmount = itQty * itPrice;
 
                   return (
                     <tr key={idx} style={{ borderBottom: 'none' }}>
@@ -404,14 +420,9 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
                       <td style={{ textAlign: 'left', padding: '8px 8px', fontWeight: 800, color: '#0f172a', textTransform: 'uppercase' }}>
                         {it.desc || it.name || '—'}
                       </td>
-                      <td style={{ textAlign: 'center', padding: '8px 4px', color: '#334155' }}>{it.hsn || '—'}</td>
                       <td style={{ textAlign: 'center', padding: '8px 4px', color: '#0f172a' }}>{itQty}</td>
                       <td style={{ textAlign: 'center', padding: '8px 4px', color: '#334155' }}>{it.unit || ''}</td>
                       <td style={{ textAlign: 'right', padding: '8px 6px', color: '#0f172a' }}>{itPrice > 0 ? fmtTaxMoney(itPrice) : ''}</td>
-                      <td style={{ textAlign: 'right', padding: '8px 6px', color: '#0f172a' }}>
-                        <div>{itGst > 0 ? fmtTaxMoney(itGst) : ''}</div>
-                        {itRate > 0 ? <div style={{ fontSize: 10, color: '#64748b' }}>({itRate}%)</div> : null}
-                      </td>
                       <td style={{ textAlign: 'right', padding: '8px 8px', fontWeight: 700, color: '#0f172a' }}>
                         {fmtTaxMoney(itAmount)}
                       </td>
@@ -424,15 +435,11 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
                   <td colSpan={2} style={{ textAlign: 'left', padding: '7px 8px', fontWeight: 800, color: '#0f172a' }}>
                     Total
                   </td>
-                  <td style={{ padding: '7px 4px' }} />
                   <td style={{ textAlign: 'center', padding: '7px 4px', fontWeight: 800, color: '#0f172a' }}>
                     {totalQty}
                   </td>
                   <td style={{ padding: '7px 4px' }} />
                   <td style={{ padding: '7px 6px' }} />
-                  <td style={{ textAlign: 'right', padding: '7px 6px', fontWeight: 800, color: '#0f172a' }}>
-                    {fmtTaxMoney(effectiveGst)}
-                  </td>
                   <td style={{ textAlign: 'right', padding: '7px 8px', fontWeight: 800, color: '#0f172a' }}>
                     {fmtTaxMoney(grandTotal)}
                   </td>
@@ -463,23 +470,6 @@ export function InvoicePrintModal({ inv, customers = [], onClose }) {
                     <span>Discount ({discRate}%)</span>
                     <span>-{fmtTaxMoney(discAmt)}</span>
                   </div>
-                )}
-                {isInterState ? (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e293b', padding: '1px 0' }}>
-                    <span>IGST@{defaultRate}%</span>
-                    <span>{fmtTaxMoney(effectiveGst)}</span>
-                  </div>
-                ) : (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e293b', padding: '1px 0' }}>
-                      <span>SGST@{halfRate}%</span>
-                      <span>{fmtTaxMoney(halfGstAmt)}</span>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#1e293b', padding: '1px 0' }}>
-                      <span>CGST@{halfRate}%</span>
-                      <span>{fmtTaxMoney(halfGstAmt)}</span>
-                    </div>
-                  </>
                 )}
 
                 {/* Total Cyan Bar */}
@@ -780,11 +770,9 @@ export function RecordPaymentModal({ inv, customers = [], onClose, onSaved }) {
 
 const EMPTY_LINE_ITEM = {
   desc: '',
-  hsn: '',
   qty: '',
   unit: '',
-  price: '',
-  gstRate: ''
+  price: ''
 };
 
 const EMPTY_FORM = {
@@ -820,7 +808,16 @@ export default function Accounts() {
     api.get('/invoices').then(r => setInvoices(Array.isArray(r.data) ? r.data : []));
     api.get('/customers').then(r => setCustomers(Array.isArray(r.data) ? r.data : []));
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    load();
+    const handleSync = () => load();
+    window.addEventListener('solarpro_customer_updated', handleSync);
+    window.addEventListener('solarpro_invoices_updated', handleSync);
+    return () => {
+      window.removeEventListener('solarpro_customer_updated', handleSync);
+      window.removeEventListener('solarpro_invoices_updated', handleSync);
+    };
+  }, []);
 
   function updItem(idx, f, v) {
     const next = [...lineItems];
@@ -845,18 +842,7 @@ export default function Accounts() {
   const discRate = parseFloat(form.discountRate !== undefined && form.discountRate !== '' ? form.discountRate : form.discount) || 0;
   const discAmt = Math.round((sub * discRate) / 100);
   const taxable = Math.max(0, sub - discAmt);
-  const defaultGstRate = parseFloat(form.gstRate) || 0;
-
-  const totalGst = lineItems.reduce((s, it) => {
-    const q = it.qty === '' || it.qty === undefined ? (it.price ? 1 : 0) : (parseFloat(it.qty) || 0);
-    const p = parseFloat(it.price) || 0;
-    const itemTax = q * p;
-    const r = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultGstRate;
-    return s + (itemTax * (r / 100));
-  }, 0);
-
-  const effectiveGst = discRate > 0 ? (totalGst * (1 - discRate / 100)) : totalGst;
-  const total = Math.round((taxable + effectiveGst) * 100) / 100;
+  const total = Math.round(taxable * 100) / 100;
 
   async function save() {
     if (!form.customerId) return alert('Please select a customer');
@@ -867,11 +853,10 @@ export default function Accounts() {
       const selectedCust = customers.find(c => String(c.id) === String(form.customerId));
       const formattedItems = lineItems.map(it => ({
         desc: it.desc || '',
-        hsn: it.hsn || '',
         qty: it.qty === '' || it.qty === undefined ? 1 : (parseFloat(it.qty) || 1),
         unit: it.unit || '',
         price: parseFloat(it.price) || 0,
-        gstRate: (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultGstRate
+        gstRate: 0
       }));
 
       let finalPaidAmount = 0;
@@ -905,7 +890,7 @@ export default function Accounts() {
         subtotal: sub,
         discountRate: discRate,
         discount: discAmt,
-        gstRate: defaultGstRate,
+        gstRate: 0,
         total,
         paidAmount: finalPaidAmount,
         status: finalStatus,
@@ -1094,15 +1079,15 @@ export default function Accounts() {
               <label style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>Line Items</label>
               <button
                 type="button"
-                onClick={() => setLineItems([...lineItems, { ...EMPTY_LINE_ITEM, gstRate: form.gstRate || '' }])}
+                onClick={() => setLineItems([...lineItems, { ...EMPTY_LINE_ITEM }])}
                 style={{ fontSize: 13, color: '#00adef', background: 'none', border: 'none', cursor: 'pointer', fontWeight: 700 }}
               >
                 + Add Item
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '2.5fr 110px 80px 80px 140px 90px 130px 32px', gap: 8, marginBottom: 6 }}>
-              {['Item name *', 'HSN/ SAC', 'Qty', 'Unit', 'Price/ Unit (₹)', 'GST (%)', 'Amount (₹)', ''].map(h => (
+            <div style={{ display: 'grid', gridTemplateColumns: '2.5fr 80px 80px 140px 130px 32px', gap: 8, marginBottom: 6 }}>
+              {['Item name *', 'Qty', 'Unit', 'Price/ Unit (₹)', 'Amount (₹)', ''].map(h => (
                 <div key={h} style={{ fontSize: 12, color: '#64748b', fontWeight: 600, padding: '0 4px', textAlign: h.includes('Price') || h.includes('Amount') ? 'right' : 'left' }}>
                   {h}
                 </div>
@@ -1112,19 +1097,14 @@ export default function Accounts() {
             {lineItems.map((it, i) => {
               const itQty = it.qty === '' || it.qty === undefined ? 1 : (parseFloat(it.qty) || 0);
               const itPrice = parseFloat(it.price) || 0;
-              const itTax = itQty * itPrice;
-              const itR = (it.gstRate !== undefined && it.gstRate !== null && it.gstRate !== '') ? parseFloat(it.gstRate) : defaultGstRate;
-              const itG = itTax * (itR / 100);
-              const itAmt = itTax + itG;
+              const itAmt = itQty * itPrice;
 
               return (
-                <div key={i} style={{ display: 'grid', gridTemplateColumns: '2.5fr 110px 80px 80px 140px 90px 130px 32px', gap: 8, marginBottom: 8, alignItems: 'center' }}>
+                <div key={i} style={{ display: 'grid', gridTemplateColumns: '2.5fr 80px 80px 140px 130px 32px', gap: 8, marginBottom: 8, alignItems: 'center' }}>
                   <input required value={it.desc} onChange={e => updItem(i, 'desc', e.target.value)} style={inp} />
-                  <input value={it.hsn || ''} onChange={e => updItem(i, 'hsn', e.target.value)} style={{ ...inp, textAlign: 'center' }} />
                   <input type="number" min="1" value={it.qty} onChange={e => updItem(i, 'qty', e.target.value)} onFocus={e => e.target.select()} style={{ ...inp, textAlign: 'center' }} />
                   <input value={it.unit || ''} onChange={e => updItem(i, 'unit', e.target.value)} style={{ ...inp, textAlign: 'center' }} />
                   <input type="number" step="any" value={it.price} onChange={e => updItem(i, 'price', e.target.value)} onFocus={e => e.target.select()} style={{ ...inp, textAlign: 'right' }} />
-                  <input type="number" step="any" value={it.gstRate} onChange={e => updItem(i, 'gstRate', e.target.value)} onFocus={e => e.target.select()} style={{ ...inp, textAlign: 'center' }} />
                   <div style={{ textAlign: 'right', fontWeight: 700, fontSize: 13, color: '#0f172a', paddingRight: 6 }}>
                     {itAmt > 0 ? `₹${itAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}` : ''}
                   </div>
@@ -1140,12 +1120,8 @@ export default function Accounts() {
             })}
           </div>
 
-          {/* Tax Breakdown & Calculations */}
-          <div style={{ display: 'grid', gridTemplateColumns: '140px 160px 1fr', gap: 16, marginBottom: 18, alignItems: 'end', borderTop: '1px solid #f1f5f9', paddingTop: 16 }}>
-            <div>
-              <label style={{ fontSize: 13, fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>Default GST (%)</label>
-              <input type="number" step="any" value={form.gstRate} onChange={e => setForm({ ...form, gstRate: e.target.value })} onFocus={e => e.target.select()} style={inp} />
-            </div>
+          {/* Discount & Total Calculations */}
+          <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: 16, marginBottom: 18, alignItems: 'end', borderTop: '1px solid #f1f5f9', paddingTop: 16 }}>
             <div>
               <label style={{ fontSize: 13, fontWeight: 600, color: '#334155', display: 'block', marginBottom: 6 }}>Discount (%)</label>
               <input
@@ -1169,14 +1145,6 @@ export default function Accounts() {
                   <span>-₹{discAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</span>
                 </div>
               )}
-              <div style={{ display: 'flex', justifyContent: 'space-between', width: 260, fontSize: 13, color: '#64748b' }}>
-                <span>SGST@{(defaultGstRate / 2).toFixed(1)}%:</span>
-                <span>₹{(effectiveGst / 2).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', width: 260, fontSize: 13, color: '#64748b' }}>
-                <span>CGST@{(defaultGstRate / 2).toFixed(1)}%:</span>
-                <span>₹{(effectiveGst / 2).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</span>
-              </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', width: 260, fontSize: 16, fontWeight: 800, borderTop: '2px solid #e2e8f0', paddingTop: 6, marginTop: 4 }}>
                 <span>Total:</span>
                 <span style={{ color: '#00adef' }}>₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 3 })}</span>

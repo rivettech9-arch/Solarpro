@@ -116,17 +116,18 @@ describe('Tax Invoice & Sample Bill Format', () => {
     expect(screen.getByText(/28-09-2026/)).toBeInTheDocument();
     expect(screen.getByText(/Place of supply:\s*24-Gujarat/)).toBeInTheDocument();
 
-    // Line Item Table
+    // Line Item Table (without HSN/SAC or GST columns)
     expect(screen.getByText('Item name')).toBeInTheDocument();
     expect(screen.getByText('SUDARSHANSAUR 250LPD')).toBeInTheDocument();
-    expect(screen.getByText('8419')).toBeInTheDocument();
+    expect(screen.queryByText('HSN/ SAC')).toBeNull();
+    expect(screen.queryByText('8419')).toBeNull();
     expect(screen.getByText('Nos')).toBeInTheDocument();
 
-    // Words & Breakdown
+    // Words & Breakdown (no SGST/CGST rows)
     expect(screen.getByText('Thirty Four Thousand Five Hundred Rupees only')).toBeInTheDocument();
     expect(screen.getByText('Sub Total')).toBeInTheDocument();
-    expect(screen.getByText('SGST@2.5%')).toBeInTheDocument();
-    expect(screen.getByText('CGST@2.5%')).toBeInTheDocument();
+    expect(screen.queryByText('SGST@2.5%')).toBeNull();
+    expect(screen.queryByText('CGST@2.5%')).toBeNull();
 
     // Pay To Bank Details
     expect(screen.getByText('Pay To:')).toBeInTheDocument();

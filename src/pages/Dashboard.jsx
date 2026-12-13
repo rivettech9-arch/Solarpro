@@ -25,24 +25,37 @@ export default function Dashboard() {
     window.addEventListener('solarpro_stock_updated', handleSync);
     window.addEventListener('solarpro_customer_updated', handleSync);
     window.addEventListener('solarpro_jobs_updated', handleSync);
+    window.addEventListener('solarpro_invoices_updated', handleSync);
     return () => {
       window.removeEventListener('solarpro_stock_updated', handleSync);
       window.removeEventListener('solarpro_customer_updated', handleSync);
       window.removeEventListener('solarpro_jobs_updated', handleSync);
+      window.removeEventListener('solarpro_invoices_updated', handleSync);
     };
   }, []);
 
   if (loading) return <div style={{ textAlign: 'center', padding: 80, color: '#94a3b8', fontSize: 16 }}>Loading dashboard...</div>;
 
   const totalRevenue = data.invoices.reduce((s, i) => s + (i.total || 0), 0);
-  const totalPending = data.invoices.filter(i => i.status !== 'Paid').reduce((s, i) => s + (i.total - (i.paidAmount || 0)), 0);
+  const totalCollected = data.invoices.reduce((s, i) => s + (i.status === 'Paid' ? (i.total || 0) : (i.paidAmount || 0)), 0);
+  const totalPending = data.invoices.filter(i => i.status !== 'Paid').reduce((s, i) => s + Math.max(0, (i.total || 0) - (i.paidAmount || 0)), 0);
   const activeJobs = data.jobs.filter(j => j.status === 'In progress' || j.status === 'Scheduled').length;
   const lowStock = data.stock.filter(s => s.qty < s.minQty).length;
 
   const statCards = [
     { label: 'Total customers', value: data.customers.length, sub: 'Across all stages', color: '#2563eb' },
     { label: 'Active jobs', value: activeJobs, sub: `${data.jobs.length} total jobs in pipeline`, color: '#7c3aed' },
-    { label: 'Total revenue', value: `₹${Math.round(totalRevenue).toLocaleString('en-IN')}`, sub: `₹${Math.round(totalPending).toLocaleString('en-IN')} pending collection`, color: '#059669' },
+    {
+      label: 'Total revenue',
+      value: `₹${Math.round(totalRevenue).toLocaleString('en-IN')}`,
+      sub: (
+        <>
+          <div style={{ color: '#059669', fontWeight: 600 }}>₹{Math.round(totalCollected).toLocaleString('en-IN')} collected</div>
+          <div>₹{Math.round(totalPending).toLocaleString('en-IN')} pending collection</div>
+        </>
+      ),
+      color: '#059669'
+    },
     { label: 'Low stock alerts', value: lowStock, sub: `${data.stock.length} total catalog items`, color: '#dc2626' },
   ];
 
@@ -110,7 +123,10 @@ export default function Dashboard() {
                 <tbody>
                   {data.customers.slice(0, 6).map(c => (
                     <tr key={c.id} style={{ borderBottom: '1px solid #f8fafc' }}>
-                      <td style={{ padding: '12px', fontWeight: 600, color: '#0f172a' }}>{c.name}</td>
+                      <td style={{ padding: '12px', fontWeight: 600, color: '#0f172a' }}>
+                        {c.name}
+                        {c.systemKw > 0 && <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>{c.systemKw} kW</div>}
+                      </td>
                       <td style={{ padding: '12px', color: '#64748b' }}>{c.phone}</td>
                       <td style={{ padding: '12px' }}>{stageBadge(c.stage)}</td>
                     </tr>
@@ -142,7 +158,10 @@ export default function Dashboard() {
                     const custName = j.customer?.name || data.customers.find(c => String(c.id) === String(j.customerId))?.name || 'Customer';
                     return (
                       <tr key={j.id} style={{ borderBottom: '1px solid #f8fafc' }}>
-                        <td style={{ padding: '12px', fontWeight: 600, color: '#0f172a' }}>{custName}</td>
+                        <td style={{ padding: '12px', fontWeight: 600, color: '#0f172a' }}>
+                          {custName}
+                          {j.systemSize > 0 && <div style={{ fontSize: 11, color: '#64748b', fontWeight: 500 }}>{j.systemSize} kW</div>}
+                        </td>
                         <td style={{ padding: '12px', color: '#64748b' }}>{j.techName}</td>
                         <td style={{ padding: '12px' }}>{stageBadge(j.status)}</td>
                       </tr>

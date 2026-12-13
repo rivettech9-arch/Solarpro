@@ -24,6 +24,8 @@ describe('Dashboard Component', () => {
     expect(await screen.findByText('Active jobs')).toBeDefined();
     expect(await screen.findByText('Total revenue')).toBeDefined();
     expect(await screen.findByText('₹2,50,000')).toBeDefined();
+    expect(await screen.findByText('₹1,50,000 collected')).toBeDefined();
+    expect(await screen.findByText('₹1,00,000 pending collection')).toBeDefined();
     expect(await screen.findByText('Low stock alerts')).toBeDefined();
   });
 });

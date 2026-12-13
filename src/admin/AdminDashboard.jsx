@@ -4,7 +4,7 @@ import adminApi from './adminApi';
 
 const EMPTY = { orgName:'', ownerName:'', ownerEmail:'', ownerPassword:'', status:'trial', trialDays:14 };
 const DETAIL_EMPTY = { phone:'', email:'', gstNumber:'', billingAddress:'', notes:'' };
-const inp = { width:'100%', padding:'8px 10px', border:'1px solid #e2e8f0', borderRadius:7, fontSize:13, outline:'none', fontFamily:'inherit' };
+const inp = { width:'100%', padding:'8px 10px', border:'1px solid #e2e8f0', borderRadius:7, fontSize:13, outline:'none', fontFamily:'inherit', boxSizing:'border-box' };
 const NAME_RE = /^[a-zA-Z\s'.-]+$/;
 const PHONE_RE = /^\d{10}$/;
 
@@ -24,6 +24,8 @@ export default function AdminDashboard() {
   const [expanded, setExpanded] = useState(null);
   const [detailForm, setDetailForm] = useState(DETAIL_EMPTY);
   const [detailSaving, setDetailSaving] = useState(false);
+  const [extendTarget, setExtendTarget] = useState(null);
+  const [extendDays, setExtendDays] = useState('365');
   const navigate = useNavigate();
   const admin = JSON.parse(sessionStorage.getItem('adminUser') || localStorage.getItem('adminUser') || '{}');
 
@@ -70,6 +72,7 @@ export default function AdminDashboard() {
     try {
       const res = await adminApi.post('/admin/organizations', {
         ...form,
+        trialDays: parseInt(form.trialDays, 10) || 14,
         orgName,
         ownerName,
         ownerEmail,
@@ -91,12 +94,21 @@ export default function AdminDashboard() {
     load();
   }
 
-  async function extend(org) {
-    const days = prompt(`Extend "${org.name}" by how many days?`, '365');
-    if (!days) return;
-    const base = org.expiresAt && new Date(org.expiresAt) > new Date() ? new Date(org.expiresAt) : new Date();
-    base.setDate(base.getDate() + parseInt(days, 10));
-    await adminApi.put(`/admin/organizations/${org.id}`, { status: 'active', expiresAt: base.toISOString() });
+  function extend(org) {
+    setExtendTarget(org);
+    setExtendDays('365');
+  }
+
+  async function submitExtend() {
+    if (!extendTarget) return;
+    const days = parseInt(extendDays, 10);
+    if (!days || days <= 0) return alert('Please enter a valid number of days');
+    const base = extendTarget.expiresAt && new Date(extendTarget.expiresAt) > new Date()
+      ? new Date(extendTarget.expiresAt)
+      : new Date();
+    base.setDate(base.getDate() + days);
+    await adminApi.put(`/admin/organizations/${extendTarget.id}`, { status: 'active', expiresAt: base.toISOString() });
+    setExtendTarget(null);
     load();
   }
 
@@ -164,11 +176,11 @@ export default function AdminDashboard() {
           <div style={{ background:'white', border:'1px solid #e2e8f0', borderRadius:14, padding:28, marginBottom:28, boxShadow:'0 4px 6px -1px rgba(0,0,0,0.05)' }}>
             <h3 style={{ fontSize:18, fontWeight:700, marginBottom:16, color:'#0f172a' }}>Issue New Client License</h3>
             {error && <div style={{ background:'#fef2f2', border:'1px solid #fecaca', borderRadius:8, padding:'10px 14px', marginBottom:16, color:'#dc2626', fontSize:13 }}>{error}</div>}
-            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
-              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Business name</label><input style={inp} value={form.orgName} onChange={e=>setForm({...form,orgName:e.target.value})} /></div>
-              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's full name</label><input style={inp} value={form.ownerName} onChange={e=>setForm({...form,ownerName:e.target.value.replace(/[^a-zA-Z\s'.-]/g,'')})} /></div>
-              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's login email</label><input style={inp} value={form.ownerEmail} onChange={e=>setForm({...form,ownerEmail:e.target.value})} /></div>
-              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's initial password</label><input style={inp} value={form.ownerPassword} onChange={e=>setForm({...form,ownerPassword:e.target.value})} /></div>
+            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(220px, 1fr))', gap:16 }}>
+              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Business name</label><input type="text" style={inp} value={form.orgName} onChange={e=>setForm({...form,orgName:e.target.value})} /></div>
+              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's full name</label><input type="text" style={inp} value={form.ownerName} onChange={e=>setForm({...form,ownerName:e.target.value.replace(/[^a-zA-Z\s'.-]/g,'')})} /></div>
+              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's login email</label><input type="email" style={inp} value={form.ownerEmail} onChange={e=>setForm({...form,ownerEmail:e.target.value})} /></div>
+              <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Owner's initial password</label><input type="text" style={inp} value={form.ownerPassword} onChange={e=>setForm({...form,ownerPassword:e.target.value})} /></div>
               <div>
                 <label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Starting plan</label>
                 <select style={inp} value={form.status} onChange={e=>setForm({...form,status:e.target.value})}>
@@ -177,7 +189,7 @@ export default function AdminDashboard() {
                 </select>
               </div>
               {form.status === 'trial' && (
-                <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Trial length (days)</label><input type="number" style={inp} value={form.trialDays} onChange={e=>setForm({...form,trialDays:+e.target.value})} /></div>
+                <div><label style={{ fontSize:13, fontWeight:600, color:'#334155', display:'block', marginBottom:6 }}>Trial length (days)</label><input type="number" min="1" style={inp} value={form.trialDays} onChange={e=>setForm({...form,trialDays:e.target.value})} /></div>
               )}
             </div>
             <div style={{ display:'flex', gap:12, marginTop:20 }}>
@@ -233,7 +245,7 @@ export default function AdminDashboard() {
                 {expanded === o.id && (
                   <tr style={{ borderTop:'1px solid #f1f5f9' }}>
                     <td colSpan={6} style={{ padding:'18px 22px', background:'#f8fafc' }}>
-                      <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:22 }}>
+                      <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(240px, 1fr))', gap:22 }}>
                         <div>
                           <h4 style={{ fontSize:12, fontWeight:700, color:'#374151', marginBottom:10, textTransform:'uppercase', letterSpacing:0.4 }}>Account info</h4>
                           <div style={{ fontSize:13, color:'#334155', lineHeight:2 }}>
@@ -282,6 +294,29 @@ export default function AdminDashboard() {
           </div>
         </div>
       </div>
+
+      {extendTarget && (
+        <div style={{ position:'fixed', inset:0, background:'rgba(15,23,42,0.55)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:1050, padding:16 }}>
+          <div style={{ background:'white', borderRadius:12, padding:24, maxWidth:380, width:'100%', boxShadow:'0 20px 25px -5px rgba(0,0,0,0.15)' }}>
+            <h3 style={{ fontSize:17, fontWeight:700, color:'#0f172a', margin:'0 0 8px' }}>Extend License</h3>
+            <p style={{ fontSize:13, color:'#64748b', margin:'0 0 14px' }}>
+              Extend <strong>{extendTarget.name}</strong> by how many days?
+            </p>
+            <input
+              type="number"
+              min="1"
+              value={extendDays}
+              onChange={e => setExtendDays(e.target.value)}
+              style={{ ...inp, marginBottom:16 }}
+              autoFocus
+            />
+            <div style={{ display:'flex', gap:10, justifyContent:'flex-end' }}>
+              <button onClick={() => setExtendTarget(null)} style={{ padding:'8px 16px', border:'1px solid #cbd5e1', borderRadius:8, background:'white', cursor:'pointer', fontSize:13 }}>Cancel</button>
+              <button onClick={submitExtend} style={{ padding:'8px 16px', border:'none', borderRadius:8, background:'#2563eb', color:'white', cursor:'pointer', fontSize:13, fontWeight:600 }}>Extend</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

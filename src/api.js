@@ -1,6 +1,8 @@
 import axios from 'axios';
 import axiosRetry from 'axios-retry';
 import { handleMockRequest } from './mockService';
+import { isSupabaseConfigured } from './supabase';
+import { handleSupabaseRequest } from './supabaseService';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
@@ -10,7 +12,23 @@ const api = axios.create({
   timeout: 15000,
 });
 
-if (!API_BASE_URL) {
+if (!API_BASE_URL && isSupabaseConfigured) {
+  // Supabase cloud backend mode
+  api.defaults.adapter = async (config) => {
+    let payload = config.data;
+    if (typeof payload === 'string') {
+      try { payload = JSON.parse(payload); } catch {}
+    }
+    const res = await handleSupabaseRequest(config.method?.toLowerCase(), config.url || '', payload);
+    return {
+      data: res?.data ?? [],
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config,
+    };
+  };
+} else if (!API_BASE_URL) {
   // Pure standalone frontend mode: direct in-memory & localStorage mock routing
   api.defaults.adapter = async (config) => {
     let payload = config.data;

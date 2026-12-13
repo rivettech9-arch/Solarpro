@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Solarpro</string>
+    <string name="title_activity_main">Solarpro</string>
+    <string name="package_name">com.solarpro.app</string>
+    <string name="custom_url_scheme">com.solarpro.app</string>
+</resources>

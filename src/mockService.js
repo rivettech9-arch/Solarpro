@@ -205,62 +205,40 @@ function restoreStockForJob(deductedRecords, stockList) {
 }
 
 /**
- * Synchronize customer stage when a job status changes
+ * Reconcile customer stage and systemKw from all jobs belonging to that customer
  */
-function syncCustomerStageFromJob(customerId, jobStatus) {
+function reconcileCustomerFromJobs(customerId, { systemSize = null, onJobDelete = false, excludedJobId = null } = {}) {
   if (!customerId) return;
+  const jobs = getStore('jobs').filter(
+    j => j.id !== excludedJobId && String(j.customerId) === String(customerId)
+  );
   let customers = getStore('customers');
-  let targetCustomer = customers.find(c => String(c.id) === String(customerId));
+  const targetCustomer = customers.find(c => String(c.id) === String(customerId));
   if (!targetCustomer) return;
 
   let newStage = targetCustomer.stage;
-  if (jobStatus === 'Done') {
+  if (jobs.some(j => j.status === 'Done')) {
     newStage = 'Installed';
-  } else if (jobStatus === 'In progress') {
+  } else if (jobs.some(j => j.status === 'In progress' || j.status === 'Scheduled' || j.status === 'Pending')) {
     newStage = 'In progress';
-  } else if (jobStatus === 'Scheduled' || jobStatus === 'Pending') {
-    if (targetCustomer.stage === 'Installed' || targetCustomer.stage === 'Lead' || targetCustomer.stage === 'Quotation sent') {
-      newStage = 'In progress';
-    }
+  } else if (targetCustomer.stage === 'Installed' || (onJobDelete && targetCustomer.stage === 'In progress')) {
+    newStage = 'Quotation sent';
   }
 
-  if (newStage !== targetCustomer.stage) {
-    customers = customers.map(c => String(c.id) === String(customerId) ? { ...c, stage: newStage } : c);
+  let nextKw = targetCustomer.systemKw;
+  const parsedSize = parseFloat(systemSize);
+  if (!Number.isNaN(parsedSize) && parsedSize > 0 && Math.abs((parseFloat(targetCustomer.systemKw) || 0) - parsedSize) > 0.01) {
+    nextKw = parsedSize;
+  }
+
+  if (newStage !== targetCustomer.stage || nextKw !== targetCustomer.systemKw) {
+    customers = customers.map(c =>
+      String(c.id) === String(customerId) ? { ...c, stage: newStage, systemKw: nextKw } : c
+    );
     setStore('customers', customers);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId, stage: newStage } }));
-    }
   }
-}
-
-/**
- * Reconcile customer stage when an installation job is deleted
- */
-function syncCustomerStageOnJobDelete(customerId, deletedJobId) {
-  if (!customerId) return;
-  let jobs = getStore('jobs');
-  const remainingJobs = jobs.filter(j => j.id !== deletedJobId && String(j.customerId) === String(customerId));
-  let customers = getStore('customers');
-  let targetCustomer = customers.find(c => String(c.id) === String(customerId));
-  if (!targetCustomer) return;
-
-  let newStage = targetCustomer.stage;
-  if (remainingJobs.some(j => j.status === 'Done')) {
-    newStage = 'Installed';
-  } else if (remainingJobs.some(j => j.status === 'In progress' || j.status === 'Scheduled' || j.status === 'Pending')) {
-    newStage = 'In progress';
-  } else {
-    if (targetCustomer.stage === 'Installed') {
-      newStage = 'Quotation sent';
-    }
-  }
-
-  if (newStage !== targetCustomer.stage) {
-    customers = customers.map(c => String(c.id) === String(customerId) ? { ...c, stage: newStage } : c);
-    setStore('customers', customers);
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId, stage: newStage } }));
-    }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId, stage: newStage } }));
   }
 }
 
@@ -453,9 +431,24 @@ export function handleMockRequest(method, url, data) {
         syncJobsFromCustomerStage(id, newStage);
       }
 
+      // Sync updated customer details into existing invoice snapshots
+      let invoices = getStore('invoices');
+      let invoicesChanged = false;
+      invoices = invoices.map(inv => {
+        if (String(inv.customerId) === String(id)) {
+          invoicesChanged = true;
+          return { ...inv, customer: updated };
+        }
+        return inv;
+      });
+      if (invoicesChanged) {
+        setStore('invoices', invoices);
+      }
+
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId: id } }));
         window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId: id } }));
+        window.dispatchEvent(new CustomEvent('solarpro_invoices_updated', { detail: { customerId: id } }));
       }
       return { data: updated };
     }
@@ -482,9 +475,13 @@ export function handleMockRequest(method, url, data) {
       }
       jobs = jobs.filter(j => String(j.customerId) !== String(id));
       setStore('jobs', jobs);
+      let invoices = getStore('invoices');
+      invoices = invoices.filter(inv => String(inv.customerId) !== String(id));
+      setStore('invoices', invoices);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('solarpro_customer_updated', { detail: { customerId: id } }));
         window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { customerId: id } }));
+        window.dispatchEvent(new CustomEvent('solarpro_invoices_updated', { detail: { customerId: id } }));
       }
       return { data: { success: true } };
     }
@@ -527,9 +524,12 @@ export function handleMockRequest(method, url, data) {
       list.unshift(newItem);
       setStore('jobs', list);
 
-      // Synchronize customer stage with the new job's status
+      // Synchronize customer stage and systemKw with the new job
       if (newItem.customerId) {
-        syncCustomerStageFromJob(newItem.customerId, newItem.status);
+        reconcileCustomerFromJobs(newItem.customerId, { systemSize: newItem.systemSize });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { job: newItem } }));
       }
 
       return { data: { ...newItem, syncMessage } };
@@ -600,9 +600,15 @@ export function handleMockRequest(method, url, data) {
       list = list.map(j => (j.id === id ? updatedJob : j));
       setStore('jobs', list);
 
-      // Synchronize customer stage with job's updated status
+      // Synchronize old/new customer stage and systemKw
+      if (existingJob.customerId && updatedJob.customerId && String(existingJob.customerId) !== String(updatedJob.customerId)) {
+        reconcileCustomerFromJobs(existingJob.customerId, { onJobDelete: true });
+      }
       if (updatedJob.customerId) {
-        syncCustomerStageFromJob(updatedJob.customerId, updatedJob.status);
+        reconcileCustomerFromJobs(updatedJob.customerId, { systemSize: updatedJob.systemSize });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { job: updatedJob } }));
       }
 
       return { data: { ...updatedJob, syncMessage } };
@@ -625,7 +631,10 @@ export function handleMockRequest(method, url, data) {
 
       // Reconcile customer stage when job is deleted
       if (existingJob?.customerId) {
-        syncCustomerStageOnJobDelete(existingJob.customerId, id);
+        reconcileCustomerFromJobs(existingJob.customerId, { onJobDelete: true, excludedJobId: id });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_jobs_updated', { detail: { jobId: id } }));
       }
 
       return { data: { success: true, syncMessage } };
@@ -669,17 +678,26 @@ export function handleMockRequest(method, url, data) {
       };
       list.unshift(newItem);
       setStore('invoices', list);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_invoices_updated', { detail: { id: newItem.id } }));
+      }
       return { data: newItem };
     }
     if (method === 'put' && id) {
       list = list.map(inv => (inv.id === id ? { ...inv, ...data } : inv));
       setStore('invoices', list);
       const updated = list.find(inv => inv.id === id);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_invoices_updated', { detail: { id } }));
+      }
       return { data: updated };
     }
     if (method === 'delete' && id) {
       list = list.filter(inv => inv.id !== id);
       setStore('invoices', list);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('solarpro_invoices_updated', { detail: { id } }));
+      }
       return { data: { success: true } };
     }
   }

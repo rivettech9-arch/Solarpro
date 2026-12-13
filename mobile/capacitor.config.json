@@ -1,0 +1,8 @@
+{
+  "appId": "com.solarpro.app",
+  "appName": "Solarpro",
+  "webDir": "../dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
